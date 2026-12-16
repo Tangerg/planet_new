@@ -34,6 +34,39 @@ function audioRuntime() {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("application kernel composition", () => {
+  it("keeps plugin diagnostics and reports a background failure once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("task failed");
+    const plugin = definePlugin({
+      name: "test.diagnostics",
+      setup({ logger, lifetime }) {
+        logger.warn("provider warning", "details");
+        lifetime.spawn(async () => {
+          throw failure;
+        });
+      },
+    });
+    const provider = new LocalMusic();
+    await using host = await composePlanet({
+      providers: [provider],
+      activeProviderId: provider.providerId,
+      createAudio: () => audioRuntime().runtime,
+      random: { next: () => 0.5 },
+      resolveAnalysisSource: async (url) => url,
+      extend: (change) => change.install("diagnostics", { plugin }),
+    });
+
+    await flush();
+    expect(host.status).toBe("running");
+    expect(warn).toHaveBeenCalledWith(
+      "provider warning",
+      expect.objectContaining({ installationId: "diagnostics", pluginName: "test.diagnostics" }),
+      "details",
+    );
+    expect(error).toHaveBeenCalledExactlyOnceWith(failure);
+  });
+
   it("pins kernel-seeded playback state into the store before React can subscribe", async () => {
     const audio = audioRuntime();
     audio.audioElement.volume = 0.4;

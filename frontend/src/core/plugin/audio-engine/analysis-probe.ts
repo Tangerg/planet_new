@@ -1,5 +1,11 @@
-import { errorMessage, warn } from "@shared/debug";
+import {
+  createCancellation,
+  isCancellationReason,
+  type CancellationSignal,
+  type CancellationSource,
+} from "dougong";
 import { waitForResult } from "dougong/advanced";
+import { errorMessage, warn } from "@shared/debug";
 
 import {
   directMediaAnalysisSource,
@@ -36,6 +42,7 @@ export class AudioAnalysisProbe {
   private source: MediaElementAudioSourceNode | null = null;
   private silentSink: GainNode | null = null;
   private probe: HTMLAudioElement | null = null;
+  private pendingPlay?: CancellationSource;
   private lastClockSyncAt = 0;
 
   constructor(private readonly options: AudioAnalysisProbeOptions) {
@@ -59,50 +66,54 @@ export class AudioAnalysisProbe {
   async load(
     playUrl: string | undefined,
     shouldPlay: () => boolean,
-    signal: AbortSignal,
+    signal: CancellationSignal,
   ): Promise<void> {
+    if (signal.aborted) return;
     if (!playUrl) {
       this.clear();
       return;
     }
 
     this.pause();
-    let analysisUrl: string;
     try {
-      analysisUrl = await waitForResult(signal, () =>
+      const analysisUrl = await waitForResult(signal, () =>
         resolveAnalysisSourceUrl(this.resolveAnalysisSource, playUrl),
       );
-    } catch {
-      return; // superseded or torn down while the analysis URL was resolving
-    }
-
-    try {
+      signal.throwIfAborted();
       this.loadProbe(analysisUrl);
-      if (shouldPlay()) await this.play();
+      if (shouldPlay()) await this.play(signal);
     } catch (error) {
+      if (isCancellationReason(signal, error)) return;
       this.pause();
       warn(`audio analysis probe load failed: ${errorMessage(error)}`);
     }
   }
 
-  async play(): Promise<void> {
+  async play(signal: CancellationSignal): Promise<void> {
     const probe = this.probe;
-    if (!probe?.src) return;
+    if (!probe?.src || signal.aborted) return;
+    this.pendingPlay?.abort();
     this.ensureGraph(probe);
     this.syncProbeClock(probe, true);
-    if (this.options.audioContext.state === "suspended") await this.options.audioContext.resume();
+    // Pause can supersede a pending resume without cancelling the track load.
+    using request = createCancellation(signal);
+    this.pendingPlay = request;
     try {
-      await probe.play();
+      if (this.options.audioContext.state === "suspended") {
+        await waitForResult(request.signal, () => this.options.audioContext.resume());
+      }
+      await waitForResult(request.signal, () => probe.play());
     } catch (error) {
-      // A superseded play — a newer load()/play()/seek interrupted this one —
-      // rejects with AbortError. That's benign for the visualization probe (the
-      // newer call takes over); swallow it so the caller doesn't treat it as a
-      // fault and pause the probe, which would leave the analyser silent.
+      if (isCancellationReason(request.signal, error)) return;
+      // A native load or seek can also interrupt play independently of the task.
       if (!(error instanceof DOMException) || error.name !== "AbortError") throw error;
+    } finally {
+      if (this.pendingPlay === request) this.pendingPlay = undefined;
     }
   }
 
   pause(): void {
+    this.pendingPlay?.abort();
     this.probe?.pause();
   }
 

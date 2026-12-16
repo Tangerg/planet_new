@@ -1220,10 +1220,10 @@ dom-accessibility-api@^0.6.3:
   resolved "https://registry.npmjs.org/dom-accessibility-api/-/dom-accessibility-api-0.6.3.tgz#993e925cc1d73f2c662e7d75dd5a5445259a8fd8"
   integrity sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w==
 
-dougong@0.21.0:
-  version "0.21.0"
-  resolved "https://registry.npmjs.org/dougong/-/dougong-0.21.0.tgz#5f67260f5f2e2df9820af939915bd8432674f7fc"
-  integrity sha512-qG1O6jqsdkKnoUPKi+0aXl9sxBrO84y1TIF4rQ9pcw4qOCEb818x7Xp0BGr91OUVErgYXzJvofKoMRMtZ7LSXw==
+dougong@0.23.0:
+  version "0.23.0"
+  resolved "https://registry.npmjs.org/dougong/-/dougong-0.23.0.tgz#129fb2c83331a8082c851d42cf0c5041b8c0bfeb"
+  integrity sha512-0q19FYtDIQXku/XQhFdm+d2tsGZLrR+teBXddW1geOdsZQuLhWOL/3+KMk9UQCiWI/kRhcsEVmYrEnH27uYO6w==
   dependencies:
     "@standard-schema/spec" "^1.1.0"
 

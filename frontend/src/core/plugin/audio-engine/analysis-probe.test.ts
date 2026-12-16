@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createCancellation } from "dougong";
 
 import type { MediaAnalysisSourceResolver } from "../media-source";
 import { AudioAnalysisProbe } from "./analysis-probe";
@@ -99,7 +100,8 @@ describe("AudioAnalysisProbe", () => {
       resolveAnalysisSource,
     });
 
-    await subject.load("provider:track", () => true, new AbortController().signal);
+    using owner = createCancellation();
+    await subject.load("provider:track", () => true, owner.signal);
 
     expect(resolveAnalysisSource).toHaveBeenCalledWith("provider:track");
     expect(createdProbe.src).toBe("loopback:track");
@@ -118,7 +120,8 @@ describe("AudioAnalysisProbe", () => {
     });
     const { subject, createdProbe } = makeFixture({ resolveAnalysisSource });
 
-    await subject.load("provider:track", () => false, new AbortController().signal);
+    using owner = createCancellation();
+    await subject.load("provider:track", () => false, owner.signal);
 
     expect(createdProbe.src).toBe("provider:track");
     expect(createdProbe.play).not.toHaveBeenCalled();
@@ -127,7 +130,9 @@ describe("AudioAnalysisProbe", () => {
   it("does not resolve an analysis URL after cancellation", async () => {
     const resolveAnalysisSource = vi.fn<MediaAnalysisSourceResolver>();
     const { subject, createdProbe } = makeFixture({ resolveAnalysisSource });
-    await subject.load("provider:first", () => true, AbortSignal.abort());
+    using owner = createCancellation();
+    owner.abort();
+    await subject.load("provider:first", () => true, owner.signal);
     expect(resolveAnalysisSource).not.toHaveBeenCalled();
     expect(createdProbe.load).not.toHaveBeenCalled();
   });
@@ -141,10 +146,11 @@ describe("AudioAnalysisProbe", () => {
     const { subject, createdProbe } = makeFixture({ resolveAnalysisSource });
 
     // The owner of the race declares it: superseding aborts the older load.
-    const superseded = new AbortController();
+    using superseded = createCancellation();
+    using current = createCancellation();
     const firstLoad = subject.load("provider:first", () => false, superseded.signal);
     superseded.abort();
-    await subject.load("provider:second", () => false, new AbortController().signal);
+    await subject.load("provider:second", () => false, current.signal);
 
     expect(createdProbe.src).toBe("loopback:second");
     first.resolve("loopback:first");
@@ -162,7 +168,7 @@ describe("AudioAnalysisProbe", () => {
 
     // What a Lifetime does at teardown: abort the spawned load, then release
     // the probe. The kernel disposes tasks before cleanups, so this is the order.
-    const owner = new AbortController();
+    using owner = createCancellation();
     const load = subject.load("provider:first", () => true, owner.signal);
     owner.abort();
     subject.dispose();
@@ -171,6 +177,38 @@ describe("AudioAnalysisProbe", () => {
 
     expect(createdProbe.src).toBe("");
     expect(createdProbe.load).not.toHaveBeenCalled();
+    expect(createdProbe.play).not.toHaveBeenCalled();
+  });
+
+  it("does not start stale playback when the audio context resumes after cancellation", async () => {
+    const { subject, createdProbe, audioContext } = makeFixture({ state: "suspended" });
+    const resuming = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    vi.mocked(audioContext.resume).mockImplementationOnce(() => {
+      resuming.resolve();
+      return ready.promise;
+    });
+    using owner = createCancellation();
+    const load = subject.load("provider:first", () => true, owner.signal);
+    await resuming.promise;
+    owner.abort(new Error("track changed"));
+    ready.resolve();
+    await load;
+    expect(createdProbe.play).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused probe silent if its audio context resumes late", async () => {
+    const { subject, createdProbe, audioContext } = makeFixture({ state: "suspended" });
+    using owner = createCancellation();
+    await subject.load("provider:first", () => false, owner.signal);
+    const ready = Promise.withResolvers<void>();
+    vi.mocked(audioContext.resume).mockReturnValueOnce(ready.promise);
+
+    const play = subject.play(owner.signal);
+    expect(audioContext.resume).toHaveBeenCalledOnce();
+    subject.pause();
+    ready.resolve();
+    await play;
     expect(createdProbe.play).not.toHaveBeenCalled();
   });
 

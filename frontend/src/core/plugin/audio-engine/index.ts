@@ -56,9 +56,6 @@ export function audioEnginePlugin(config: AudioEngineConfig) {
       let loading: Task<void> | undefined;
       ctx.events.on(CURRENT_TRACK_CHANGED, (track: Track | undefined) => {
         void loading?.[asyncDisposeSymbol]();
-        // Build the probe on the fact, not inside the task: the element and its
-        // Web Audio graph must exist as early as they did before, and only the
-        // URL resolution is what needs an owner.
         const target = ensureProbe();
         loading = ctx.lifetime.spawn((signal) =>
           target.load(track?.playUrl, () => playbackState === PlayState.PLAYING, signal),
@@ -72,7 +69,7 @@ export function audioEnginePlugin(config: AudioEngineConfig) {
           return;
         }
         void ensureProbe()
-          .play()
+          .play(ctx.lifetime.signal)
           .catch((error: unknown) => {
             if (ctx.lifetime.signal.aborted) return;
             probe?.pause();

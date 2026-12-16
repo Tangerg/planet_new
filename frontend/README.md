@@ -78,7 +78,8 @@
 - **插件契约**从 `dougong/contracts` 导入 `service`、`extensionPoint`、`event`、`optional` 及契约类型。装配和运行时 API 从 `dougong` 导入。插件在 `requires` 声明依赖，通过 `ctx.dependencies` 读取。配置只传数据，音频工厂、随机源和 URL 解析函数通过插件工厂注入。
 - **服务生命周期**由 Host 管理。Engine 同步读写用 `host.useSync`，需要在异步操作中持有服务时用 `host.use`。服务引用只在回调内有效。注册表用 `using` 管理 `retain(entry)` 返回的租约，查找结束即归还。音源本身由适配器持有。
 - **事实事件**集中在 `@core/kernel/events`，用 `ctx.events.on` 订阅。Host 启动成功后才把初始音量和进度写入界面。恢复播放是同步命令，浏览器的播放结果由播放插件通过事件回报。关闭 Host 时无需等待浏览器完成播放请求。
-- **资源和任务**分别用 `ctx.lifetime.defer` 和 `ctx.lifetime.spawn` 管理。切歌时调用 `task[asyncDisposeSymbol]()` 取消上一首的任务。对可安全丢弃迟到结果的请求，用 `dougong/advanced` 的 `waitForResult` 提前结束等待。持有独占资源的操作必须支持实际取消。
+- **资源和任务**分别用 `ctx.lifetime.defer` 和 `ctx.lifetime.spawn` 管理。任务接收 dougong 的 `CancellationSignal`，切歌时由任务所有者调用 `task[asyncDisposeSymbol]()` 取消。对可安全丢弃迟到结果的请求，用 `dougong/advanced` 的 `waitForResult` 提前结束等待。持有独占资源的操作必须支持实际取消。
+- **插件日志**由 `composePlanet` 在创建 Host 时通过同步的 `log` 回调输出，保留插件实例信息和附加参数。后台任务失败也走这个入口，取消原因用 `isCancellationReason` 判断。
 - **导航走 `view` 状态机**:屏幕切换调 `Shell` 的 `setView` / `openDetail`,深层卡片飞 morph 走 `useMorph()`(`MorphProvider` 提供,已取代早期的 `window.__MORPH` 全局);`view` 是收敛联合 `ShellScreenView`,不是裸 string。**不引路由库**(见 §5)。
 - **设计系统主体仍是那套移植的 class 体系,不重做、不机械全量 Tailwind 化**:可用 Tailwind 工具类增量补充,但 token 来自 `@theme`(镜像 `ui/styles/base.css`)、动态值留内联、视觉零回归;新样式跟随既有拆分方式**与组件同目录同名**落 `.css`,玻璃/morph keyframes 等复杂视觉留 CSS(见 §5)。
 - **vibe 屏幕保持纯展示**:数据 / 真实接线在 `Shell` / `ui/hooks/` / `ui/model/adapters/` 完成,屏幕只吃 props(布局与结构保持与示例一致,便于比对保真)。**同组必然同行的 props 用具名契约**(见 `TrackListBindings`),别逐屏抄一遍;**全局主题值(accent)不进 props**,就地 `useAccent()` —— 曾经 51 处 prop 声明只为传一个谁也没得选的值。

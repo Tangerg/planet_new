@@ -28,7 +28,13 @@ export type PlanetComposition = Readonly<{
 }>;
 
 export async function composePlanet(options: PlanetComposition): Promise<Host> {
-  const host = createHost({ name: "planet" });
+  const host = createHost({
+    name: "planet",
+    log({ level, message, instance, details }) {
+      if (instance) console[level](message, instance, ...details);
+      else console[level](message, ...details);
+    },
+  });
   const initial = host.change();
   initial.install("audio-runtime", { plugin: audioRuntimePlugin(options.createAudio) });
   initial.install("play-queue-store", { plugin: playQueueStoreBridge });
