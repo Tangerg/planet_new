@@ -68,12 +68,12 @@ const LYRICS = {
 };
 
 const ARTISTS = [
-  { id: "a1", name: "林间信号", image: { src: IMG + "comments_left.jpg" }, bio: "四人乐队，现场比录音室更响。" },
-  { id: "a2", name: "沈晚", image: { src: IMG + "woman.jpg" }, bio: "把日常写成很慢的歌。" },
-  { id: "a3", name: "Aquatic Tones", image: { type: { hue: 186, text: "水", latin: "Aquatic" } }, bio: "只做和水有关的声音。" },
-  { id: "a4", name: "Night Wave", image: { type: { hue: 318, text: "夜", latin: "Night Wave" } }, bio: "合成器与城市夜景。" },
-  { id: "a5", name: "Aeterna", image: { src: IMG + "mountain.jpg" }, bio: "氛围、山与回声。" },
-  { id: "a6", name: "周屿", image: { src: IMG + "jfla_banner.jpg" }, bio: "钢琴、雨夜和长句子。" },
+  { id: "a1", name: "林间信号", plays: 46, image: { src: IMG + "comments_left.jpg" }, bio: "四人乐队，现场比录音室更响。" },
+  { id: "a2", name: "沈晚", plays: 88, image: { src: IMG + "woman.jpg" }, bio: "把日常写成很慢的歌。" },
+  { id: "a3", name: "Aquatic Tones", plays: 31, image: { type: { hue: 186, text: "水", latin: "Aquatic" } }, bio: "只做和水有关的声音。" },
+  { id: "a4", name: "Night Wave", plays: 64, image: { type: { hue: 318, text: "夜", latin: "Night Wave" } }, bio: "合成器与城市夜景。" },
+  { id: "a5", name: "Aeterna", plays: 22, image: { src: IMG + "mountain.jpg" }, bio: "氛围、山与回声。" },
+  { id: "a6", name: "周屿", plays: 15, image: { src: IMG + "jfla_banner.jpg" }, bio: "钢琴、雨夜和长句子。" },
 ];
 
 const ALBUMS = [
@@ -87,23 +87,24 @@ const ALBUMS = [
   { id: "al8", title: "纸飞机", artist: "a2", year: 2026, cover: { type: { hue: 340, text: "纸飞机", latin: "Paper Plane" } } },
 ];
 
+// energy: 0 安静 → 1 热烈; texture: 0 原声 → 1 电子. Both place a song on the tuner map.
 const SONGS = [
-  { id: "s1", title: "涟漪与光", album: "al1", lyrics: "water", quality: "48kHz / FLAC" },
-  { id: "s2", title: "浅水区", album: "al1", lyrics: "water", quality: "44.1kHz / FLAC" },
-  { id: "s3", title: "合成之心", album: "al2", lyrics: "neon", quality: "96kHz / Hi-Res" },
-  { id: "s4", title: "凌晨两点", album: "al2", lyrics: "neon", quality: "48kHz / FLAC" },
-  { id: "s5", title: "深渊回声", album: "al3", lyrics: "ridge", quality: "48kHz / FLAC" },
-  { id: "s6", title: "山脊", album: "al3", lyrics: "ridge", quality: "320kbps" },
-  { id: "s7", title: "午后", album: "al4", lyrics: "noon", quality: "44.1kHz / FLAC" },
-  { id: "s8", title: "第二杯咖啡", album: "al4", lyrics: "noon", quality: "320kbps" },
-  { id: "s9", title: "灯亮起来", album: "al5", lyrics: "live", quality: "48kHz / FLAC" },
-  { id: "s10", title: "走散的人", album: "al5", lyrics: "live", quality: "48kHz / FLAC" },
-  { id: "s11", title: "长夜", album: "al6", lyrics: "neon", quality: "96kHz / Hi-Res" },
-  { id: "s12", title: "不睡的城", album: "al6", lyrics: "neon", quality: "48kHz / FLAC" },
-  { id: "s13", title: "北纬三十度", album: "al7", lyrics: "water", quality: "44.1kHz / FLAC" },
-  { id: "s14", title: "风向", album: "al7", lyrics: "ridge", quality: "320kbps" },
-  { id: "s15", title: "纸飞机", album: "al8", lyrics: "noon", quality: "48kHz / FLAC" },
-  { id: "s16", title: "落在你肩上", album: "al8", lyrics: "live", quality: "44.1kHz / FLAC" },
+  { id: "s1", title: "涟漪与光", album: "al1", lyrics: "water", quality: "48kHz / FLAC", energy: 0.26, texture: 0.62 },
+  { id: "s2", title: "浅水区", album: "al1", lyrics: "water", quality: "44.1kHz / FLAC", energy: 0.16, texture: 0.5 },
+  { id: "s3", title: "合成之心", album: "al2", lyrics: "neon", quality: "96kHz / Hi-Res", energy: 0.74, texture: 0.86 },
+  { id: "s4", title: "凌晨两点", album: "al2", lyrics: "neon", quality: "48kHz / FLAC", energy: 0.56, texture: 0.8 },
+  { id: "s5", title: "深渊回声", album: "al3", lyrics: "ridge", quality: "48kHz / FLAC", energy: 0.1, texture: 0.74 },
+  { id: "s6", title: "山脊", album: "al3", lyrics: "ridge", quality: "320kbps", energy: 0.34, texture: 0.44 },
+  { id: "s7", title: "午后", album: "al4", lyrics: "noon", quality: "44.1kHz / FLAC", energy: 0.3, texture: 0.16 },
+  { id: "s8", title: "第二杯咖啡", album: "al4", lyrics: "noon", quality: "320kbps", energy: 0.44, texture: 0.24 },
+  { id: "s9", title: "灯亮起来", album: "al5", lyrics: "live", quality: "48kHz / FLAC", energy: 0.9, texture: 0.34 },
+  { id: "s10", title: "走散的人", album: "al5", lyrics: "live", quality: "48kHz / FLAC", energy: 0.68, texture: 0.2 },
+  { id: "s11", title: "长夜", album: "al6", lyrics: "neon", quality: "96kHz / Hi-Res", energy: 0.2, texture: 0.08 },
+  { id: "s12", title: "不睡的城", album: "al6", lyrics: "neon", quality: "48kHz / FLAC", energy: 0.62, texture: 0.62 },
+  { id: "s13", title: "北纬三十度", album: "al7", lyrics: "water", quality: "44.1kHz / FLAC", energy: 0.8, texture: 0.48 },
+  { id: "s14", title: "风向", album: "al7", lyrics: "ridge", quality: "320kbps", energy: 0.5, texture: 0.42 },
+  { id: "s15", title: "纸飞机", album: "al8", lyrics: "noon", quality: "48kHz / FLAC", energy: 0.5, texture: 0.08 },
+  { id: "s16", title: "落在你肩上", album: "al8", lyrics: "live", quality: "44.1kHz / FLAC", energy: 0.36, texture: 0.04 },
 ];
 
 const PLAYLISTS = [

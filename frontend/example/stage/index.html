@@ -12,29 +12,24 @@
         <div class="ambient" aria-hidden="true">
           <div class="amb is-on"></div>
           <div class="amb"></div>
+          <div class="amb-beat" id="ambBeat"></div>
           <div class="amb-shade"></div>
         </div>
-        <div class="track" id="track">
-          <section class="past" id="past" aria-label="听过的"></section>
-          <section class="now" id="now">
-            <div class="scenes" id="scenes">
-              <div class="scene scene-cover" id="sceneCover"></div>
-              <div class="scene scene-lyrics" id="sceneLyrics"></div>
-              <div class="scene scene-field" id="sceneField">
-                <canvas id="field"></canvas>
-                <div class="field-meta" id="fieldMeta"></div>
-              </div>
-            </div>
-          </section>
-          <section class="future" id="future" aria-label="接下来"></section>
+        <div class="scenes" id="scenes">
+          <div class="scene scene-cover" id="sceneCover"></div>
+          <div class="scene scene-lyrics" id="sceneLyrics"></div>
+          <div class="scene scene-field" id="sceneField">
+            <canvas id="field"></canvas>
+            <div class="field-meta" id="fieldMeta"></div>
+          </div>
         </div>
         <nav class="scene-dots" id="sceneDots" aria-label="看法"></nav>
-        <nav class="time-dots" id="timeDots" aria-label="时间"></nav>
         <div class="hint mono" id="hint"></div>
       </main>
       <header class="topnav" id="topnav"></header>
       <div class="sheets" id="sheets"></div>
-      <div class="capsule" id="capsule"></div>
+      <section class="timeline" id="timeline" aria-label="时间带"></section>
+      <div class="ribbon" id="ribbon" aria-label="时间带"></div>
       <div class="toast" id="toast" role="status"></div>
       <div class="palette" id="palette" hidden></div>
     </div>
