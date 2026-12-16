@@ -1,4 +1,4 @@
-import type { Host, Service } from "dougong";
+import type { Host } from "dougong";
 import type { PlaybackResolverRegistry, ProviderId } from "@domain";
 import { PlaybackIntent } from "@domain/model/playback-intent";
 import type { PlaybackAvailabilityPolicy } from "@domain/model/playback-availability";
@@ -60,8 +60,7 @@ type CompletedResolutionStatus = "resolved" | "partial" | "unresolved";
  * exactly one receiver, so routing it through fire-and-forget pub/sub would only
  * lose the receiver and the result. State flows back the other way, as events.
  *
- * The service resolves the Services it needs from the Host on each call (they're
- * always active by the time the UI issues a command). It never imports concrete
+ * Each command reads the active plugin dependencies. It never imports concrete
  * providers or React; provider play-URL resolution comes through the domain
  * port. Dependency direction: core/application → core/kernel + core/plugin +
  * domain.
@@ -75,7 +74,7 @@ export class PlaybackService {
   private playGeneration = 0;
 
   constructor(
-    private readonly host: Host,
+    private readonly host: Pick<Host, "useSync">,
     private readonly resolvers: PlaybackResolverRegistry,
   ) {}
 
@@ -97,7 +96,7 @@ export class PlaybackService {
     if (gen !== this.playGeneration) return { status: "superseded", resolutions: outcomes };
 
     const resolved = intent.withResolvedUrls(resolutions.map(({ playUrls }) => playUrls));
-    this.queue.playNow(resolved.tracks, resolved.current);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.playNow(resolved.tracks, resolved.current));
     return { status: "started", resolutions: outcomes };
   }
 
@@ -158,110 +157,88 @@ export class PlaybackService {
   /** Start this list in shuffle mode. The queue owns the actual shuffled order. */
   async shufflePlay(tracks: Track[]): Promise<PlaybackStartOutcome> {
     if (tracks.length === 0) return { status: "empty", resolutions: [] };
-    this.queue.setShuffle(true);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.setShuffle(true));
     return this.play(tracks, tracks[0]);
   }
 
   selectTrack(track: Track): void {
     this.cancelPendingPlay();
-    this.queue.select(track);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.select(track));
   }
 
   addToQueue(track: Track): void {
-    this.queue.add(track);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.add(track));
   }
 
   addNextToQueue(track: Track): void {
-    this.queue.addNext(track);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.addNext(track));
   }
 
   removeFromQueue(track: Track): void {
     this.cancelPendingPlay();
-    this.queue.remove(track);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.remove(track));
   }
 
   clearQueue(): void {
     this.cancelPendingPlay();
-    this.queue.clear();
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.clear());
   }
 
   // ── Transport ─────────────────────────────────────────────────────
 
   /** Toggle play/pause; pass the current playing state to pick the direction. */
   togglePlay(isPlaying: boolean): void {
-    if (isPlaying) this.playback.pause();
-    else void this.playback.resume();
+    if (isPlaying) this.pause();
+    else this.resume();
   }
 
   pause(): void {
-    this.playback.pause();
+    this.host.useSync(TRANSPORT, (transport) => transport.pause());
   }
 
   resume(): void {
-    void this.playback.resume();
+    this.host.useSync(TRANSPORT, (transport) => transport.resume());
   }
 
   next(): void {
     this.cancelPendingPlay();
-    this.queue.next();
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.next());
   }
 
   previous(): void {
     this.cancelPendingPlay();
-    this.queue.previous();
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.previous());
   }
 
   /** Seek to a position (0..100 percent of the track duration). */
   seek(percent: number): void {
-    this.progress.seek(percent);
+    this.host.useSync(PROGRESS, (progress) => progress.seek(percent));
   }
 
   // ── Volume ────────────────────────────────────────────────────────
 
   /** Set the volume (0..100). */
   setVolume(level: number): void {
-    this.volume.setVolume(level);
+    this.host.useSync(VOLUME_CONTROL, (volume) => volume.setVolume(level));
   }
 
   toggleMute(): void {
-    this.volume.toggleMute();
+    this.host.useSync(VOLUME_CONTROL, (volume) => volume.toggleMute());
   }
 
   // ── Shuffle / repeat ──────────────────────────────────────────────
 
   toggleShuffle(): void {
-    this.queue.toggleShuffle();
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.toggleShuffle());
   }
 
   /** Cycle repeat mode (Off → All → One → Off). */
   cycleRepeat(): void {
-    this.queue.cycleRepeat();
-  }
-
-  // ── Service resolution ────────────────────────────────────────────
-
-  private require<T>(token: Service<T>): T {
-    return this.host.get(token);
+    this.host.useSync(PLAY_QUEUE, (queue) => queue.cycleRepeat());
   }
 
   private cancelPendingPlay(): void {
     this.playGeneration += 1;
-  }
-
-  private get queue() {
-    return this.require(PLAY_QUEUE);
-  }
-
-  private get playback() {
-    return this.require(TRANSPORT);
-  }
-
-  private get volume() {
-    return this.require(VOLUME_CONTROL);
-  }
-
-  private get progress() {
-    return this.require(PROGRESS);
   }
 }
 

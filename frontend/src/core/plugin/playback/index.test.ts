@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Event, LifetimeOperations } from "dougong";
-import type { Track } from "@domain/model/track";
+import { definePlugin } from "dougong";
+import type { Event } from "dougong/contracts";
+import type { Track, TrackPlayUrl } from "@domain/model/track";
 import { PlayState } from "@domain/model/play-state";
 import { ProviderId } from "@domain/model/provider-id";
 import type { PlaybackResolver } from "@domain/ports/playback";
 
 import { PLAY_STATE_CHANGED, TRACK_ENDED, type Broadcast } from "../../kernel";
+import { startTestHost } from "../../testing/startTestHost";
 import type { ProviderRegistryPort } from "../provider-registry";
-import type { PlayQueueRuntime } from "../playqueue";
 import { AudioPlaybackAdapter } from "./index";
 
 const PROVIDER = ProviderId.of("test");
@@ -54,51 +55,35 @@ function makeProviders(resolve?: PlaybackResolver["resolve"]): ProviderRegistryP
   } as unknown as ProviderRegistryPort;
 }
 
-/**
- * Stands in for the Lifetime that would own a spawned task: runs the work with
- * its own signal, and aborts it synchronously on dispose — the property the
- * adapter relies on to supersede a recovery.
- */
-function makeSpawn(): LifetimeOperations["spawn"] {
-  return (task) => {
-    const controller = new AbortController();
-    const result = Promise.resolve().then(() => task(controller.signal));
-    const settled = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return {
-      result,
-      dispose: () => {
-        controller.abort();
-        return settled;
-      },
-      [Symbol.asyncDispose]: () => {
-        controller.abort();
-        return settled;
-      },
-    };
-  };
-}
-
-function mount(opts?: { resolve?: PlaybackResolver["resolve"]; next?: () => void }) {
+async function mount(opts?: { resolve?: PlaybackResolver["resolve"]; next?: () => void }) {
   const facts: { fact: Event<unknown>; payload: unknown }[] = [];
   const broadcast: Broadcast = (fact, ...payload) => {
     facts.push({ fact: fact as Event<unknown>, payload: payload[0] });
   };
   const audioElement = makeAudioElement();
-  const adapter = new AudioPlaybackAdapter({
-    audioElement,
-    providers: makeProviders(opts?.resolve),
-    queue: { next: opts?.next ?? (() => {}) } as unknown as PlayQueueRuntime,
-    broadcast,
-    spawn: makeSpawn(),
+  let adapter!: AudioPlaybackAdapter;
+  const host = await startTestHost((change) => {
+    change.install("transport", {
+      plugin: definePlugin({
+        name: "test.transport",
+        setup({ lifetime }) {
+          adapter = new AudioPlaybackAdapter({
+            audioElement,
+            providers: makeProviders(opts?.resolve),
+            queue: { next: opts?.next ?? (() => {}) },
+            broadcast,
+            spawn: lifetime.spawn,
+          });
+          lifetime.defer(() => adapter.release());
+        },
+      }),
+    });
   });
 
   const stated = <T>(fact: Event<T>): T[] =>
     facts.filter((entry) => entry.fact === fact).map((entry) => entry.payload as T);
 
-  return { adapter, audioElement, states: () => stated(PLAY_STATE_CHANGED), stated };
+  return { host, adapter, audioElement, states: () => stated(PLAY_STATE_CHANGED), stated };
 }
 
 /** Pull a registered DOM listener off the mocked audio element. */
@@ -114,7 +99,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("AudioPlaybackAdapter", () => {
   it("loads the provider playUrl directly into the audible audio element", async () => {
-    const { adapter, audioElement, states } = mount();
+    const { adapter, audioElement, states } = await mount();
 
     adapter.onCurrentChanged(track("song", "provider:url"));
     await Promise.resolve();
@@ -124,8 +109,8 @@ describe("AudioPlaybackAdapter", () => {
     expect(states().at(-1)).toBe(PlayState.PLAYING);
   });
 
-  it("stops playback when the current track has no playable URL", () => {
-    const { adapter, audioElement, states } = mount();
+  it("stops playback when the current track has no playable URL", async () => {
+    const { adapter, audioElement, states } = await mount();
     audioElement.src = "provider:url";
 
     adapter.onCurrentChanged(track("song"));
@@ -135,8 +120,8 @@ describe("AudioPlaybackAdapter", () => {
     expect(states().at(-1)).toBe(PlayState.STOPPED);
   });
 
-  it("marks playback stopped before broadcasting that the track ended", () => {
-    const { audioElement, states, stated } = mount();
+  it("marks playback stopped before broadcasting that the track ended", async () => {
+    const { audioElement, states, stated } = await mount();
 
     listener(audioElement, "ended")();
 
@@ -144,20 +129,28 @@ describe("AudioPlaybackAdapter", () => {
     expect(stated(TRACK_ENDED)).toHaveLength(1);
   });
 
+  it("reports a rejected play request through the playback state", async () => {
+    const { adapter, audioElement, states } = await mount();
+    audioElement.src = "provider:url";
+    vi.mocked(audioElement.play).mockRejectedValueOnce(new Error("playback denied"));
+
+    adapter.resume();
+    await flush();
+
+    expect(states()).toEqual([PlayState.STOPPED]);
+  });
+
   it("states nothing further once released, including a pending play continuation", async () => {
-    const { adapter, audioElement, states } = mount();
-    let finishPlay!: () => void;
-    const pendingPlay = new Promise<void>((resolve) => {
-      finishPlay = resolve;
-    });
-    vi.mocked(audioElement.play).mockReturnValueOnce(pendingPlay);
+    const { host, adapter, audioElement, states } = await mount();
+    const pendingPlay = Promise.withResolvers<void>();
+    vi.mocked(audioElement.play).mockReturnValueOnce(pendingPlay.promise);
     audioElement.src = "provider:url";
 
-    const resume = adapter.resume();
-    adapter.release();
-    finishPlay();
+    expect(adapter.resume()).toBeUndefined();
+    await host.stop();
+    pendingPlay.resolve();
 
-    await expect(resume).resolves.toBeUndefined();
+    await flush();
     expect(states()).toEqual([]);
   });
 
@@ -165,7 +158,7 @@ describe("AudioPlaybackAdapter", () => {
     const resolve = vi.fn<PlaybackResolver["resolve"]>(async (ids) =>
       ids.map((playbackId) => ({ playbackId, playUrl: `fresh://${playbackId}` })),
     );
-    const { adapter, audioElement } = mount({ resolve });
+    const { adapter, audioElement } = await mount({ resolve });
     adapter.onCurrentChanged(track("song", "stale://song"));
     (audioElement as { currentSrc: string }).currentSrc = "stale://song";
 
@@ -176,9 +169,45 @@ describe("AudioPlaybackAdapter", () => {
     expect(audioElement.src).toBe("fresh://song");
   });
 
+  it("does not restore an expired stream after a track switch", async () => {
+    const pending = Promise.withResolvers<TrackPlayUrl[]>();
+    const resolve = vi.fn<PlaybackResolver["resolve"]>(() => pending.promise);
+    const next = vi.fn<() => void>();
+    const { adapter, audioElement } = await mount({ resolve, next });
+    adapter.onCurrentChanged(track("first", "stale://first"));
+    (audioElement as { currentSrc: string }).currentSrc = audioElement.src;
+    listener(audioElement, "error")();
+    await flush();
+    expect(resolve).toHaveBeenCalledWith(["first"]);
+
+    adapter.onCurrentChanged(track("second", "provider:second"));
+    pending.resolve([{ playbackId: "first", playUrl: "fresh://first" }]);
+    await flush();
+    expect(audioElement.src).toBe("provider:second");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("stops without waiting for late stream recovery", async () => {
+    const pending = Promise.withResolvers<TrackPlayUrl[]>();
+    const resolve = vi.fn<PlaybackResolver["resolve"]>(() => pending.promise);
+    const next = vi.fn<() => void>();
+    const { host, adapter, audioElement } = await mount({ resolve, next });
+    adapter.onCurrentChanged(track("first", "stale://first"));
+    (audioElement as { currentSrc: string }).currentSrc = audioElement.src;
+    listener(audioElement, "error")();
+    await flush();
+    expect(resolve).toHaveBeenCalledOnce();
+
+    await host.stop();
+    pending.reject(new Error("late failure"));
+    await flush();
+    expect(audioElement.src).toBe("");
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it("skips to the next track when a fresh URL can't be resolved", async () => {
     const next = vi.fn<() => void>();
-    const { adapter, audioElement } = mount({ resolve: async () => [], next });
+    const { adapter, audioElement } = await mount({ resolve: async () => [], next });
     adapter.onCurrentChanged(track("dead", "stale://dead"));
     (audioElement as { currentSrc: string }).currentSrc = "stale://dead";
 
@@ -188,10 +217,10 @@ describe("AudioPlaybackAdapter", () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores the empty-source error from a stop() reset", () => {
+  it("ignores the empty-source error from a stop() reset", async () => {
     const next = vi.fn<() => void>();
     const resolve = vi.fn<PlaybackResolver["resolve"]>(async () => []);
-    const { audioElement } = mount({ resolve, next }); // currentSrc stays ""
+    const { audioElement } = await mount({ resolve, next }); // currentSrc stays ""
 
     listener(audioElement, "error")();
 

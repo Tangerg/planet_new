@@ -1,20 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createHost, definePlugin } from "dougong";
+import { PlayState } from "@domain/model/play-state";
 import type { Track } from "@domain/model/track";
 import { ProviderId } from "@domain/model/provider-id";
 
-import { AUDIO_RUNTIME, CURRENT_TRACK_CHANGED, type AudioRuntimePort } from "../../kernel";
+import {
+  audioRuntimePlugin,
+  CURRENT_TRACK_CHANGED,
+  PLAY_STATE_CHANGED,
+  type AudioRuntimePort,
+} from "../../kernel";
 import type { MediaAnalysisSourceResolver } from "../media-source";
 import { audioEnginePlugin } from "./index";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 function makeProbeElement() {
   const probe = {
@@ -76,32 +74,30 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function mount(resolveAnalysisSource: MediaAnalysisSourceResolver) {
   const { runtime, probes } = makeAudioRuntime();
   let announce!: (current: Track | undefined) => Promise<void>;
+  let play!: () => Promise<void>;
 
   const host = createHost({ name: "audio-engine-test" });
-  host.install(
-    definePlugin({
-      name: "test.audio-runtime",
-      provides: { audio: AUDIO_RUNTIME },
-      setup: () => ({ audio: runtime }),
-    }),
-  );
-  host.install(audioEnginePlugin, { resolveAnalysisSource });
-  host.install(
-    definePlugin({
+  const initial = host.change();
+  initial.install("audio", { plugin: audioRuntimePlugin(() => runtime) });
+  initial.install("analyser", { plugin: audioEnginePlugin({ resolveAnalysisSource }) });
+  initial.install("driver", {
+    plugin: definePlugin({
       name: "test.track-driver",
-      setup(ctx) {
-        announce = (current) => ctx.emit(CURRENT_TRACK_CHANGED, current);
+      setup({ events }) {
+        announce = (current) => events.emit(CURRENT_TRACK_CHANGED, current);
+        play = () => events.emit(PLAY_STATE_CHANGED, PlayState.PLAYING);
       },
     }),
-  );
+  });
+  await host.apply(await host.plan(initial));
   await host.start();
 
-  return { host, probes, announce };
+  return { host, probes, announce, play };
 }
 
 describe("audio engine plugin", () => {
   it("lets a newer track supersede a load whose analysis URL is still resolving", async () => {
-    const first = deferred<string>();
+    const first = Promise.withResolvers<string>();
     const resolveAnalysisSource = vi
       .fn<MediaAnalysisSourceResolver>()
       .mockReturnValueOnce(first.promise)
@@ -124,7 +120,7 @@ describe("audio engine plugin", () => {
   });
 
   it("abandons a load still in the air when the graph stops", async () => {
-    const pending = deferred<string>();
+    const pending = Promise.withResolvers<string>();
     const { host, probes, announce } = await mount(() => pending.promise);
 
     await announce(track("first", "provider:first"));
@@ -140,5 +136,22 @@ describe("audio engine plugin", () => {
     await flush();
 
     expect(probes).toHaveLength(0);
+  });
+
+  it("ignores a failed play after the probe and plugin logger have been released", async () => {
+    const pending = Promise.withResolvers<void>();
+    const { host, probes, announce, play } = await mount(async (url) => url);
+    await announce(track("first", "provider:first"));
+    await flush();
+    const probe = probes[0];
+    probe.play.mockReturnValueOnce(pending.promise);
+    await play();
+    expect(probe.play).toHaveBeenCalledOnce();
+
+    await host.stop();
+    probe.pause.mockClear();
+    pending.reject(new Error("device closed"));
+    await flush();
+    expect(probe.pause).not.toHaveBeenCalled();
   });
 });

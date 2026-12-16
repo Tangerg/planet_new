@@ -1,12 +1,12 @@
-import { definePlugin, extensionPoint, service, type Plugin } from "dougong";
+import { definePlugin, type ContributionView, type Plugin } from "dougong";
+import { extensionPoint, service } from "dougong/contracts";
 import type { MusicSource, ProviderId } from "@domain";
 
 /**
- * Every music source contributes itself here. An ExtensionPoint rather than a
- * Service because the set is open: sources can be added or removed at runtime
- * without restarting the plugins that read them.
+ * The adapter owns the source. The installation owns only the right to
+ * discover it, so a provider request can finish after removal.
  */
-export const MUSIC_SOURCES = extensionPoint<MusicSource>("planet/music-sources");
+export const MUSIC_SOURCES = extensionPoint<() => MusicSource>("planet/music-sources");
 
 export interface ProviderRegistryPort {
   /** The active provider, or null when none is registered. */
@@ -26,13 +26,18 @@ class ProviderRegistry implements ProviderRegistryPort {
 
   constructor(
     defaultActive: ProviderId,
-    private readonly sources: () => readonly MusicSource[],
+    private readonly sources: ContributionView<() => MusicSource>,
   ) {
     this.activeId = defaultActive;
   }
 
   get providers(): readonly MusicSource[] {
-    return this.sources();
+    const providers: MusicSource[] = [];
+    for (const entry of this.sources.get()) {
+      using lease = this.sources.retain(entry);
+      if (lease) providers.push(lease.value());
+    }
+    return providers;
   }
 
   get active(): MusicSource | null {
@@ -71,7 +76,7 @@ export const providerRegistryPlugin = definePlugin({
   provides: { registry: PROVIDER_REGISTRY },
   setup(ctx, config: ProviderRegistryConfig) {
     return {
-      registry: new ProviderRegistry(config.defaultActive, () => [...ctx.sources.get().values()]),
+      registry: new ProviderRegistry(config.defaultActive, ctx.dependencies.sources),
     };
   },
 });
@@ -85,7 +90,7 @@ export function musicSourcePlugin(source: MusicSource): Plugin {
   return definePlugin({
     name: `planet.music-source.${source.providerId}`,
     setup(ctx) {
-      ctx.contribute(MUSIC_SOURCES, source.providerId, source);
+      ctx.contributions.add(MUSIC_SOURCES, source.providerId, () => source);
     },
   });
 }

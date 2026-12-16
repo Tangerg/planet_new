@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Event } from "dougong";
+import type { Event } from "dougong/contracts";
 import type { Track } from "@domain/model/track";
 import { ProviderId } from "@domain/model/provider-id";
 

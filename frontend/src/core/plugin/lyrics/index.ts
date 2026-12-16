@@ -1,5 +1,5 @@
-import { definePlugin, type Task } from "dougong";
-import { abandonOnAbort } from "@shared/async";
+import { asyncDisposeSymbol, definePlugin, type Task } from "dougong";
+import { waitForResult } from "dougong/advanced";
 import type { Lyric } from "@domain/model/lyric";
 import type { Track } from "@domain/model/track";
 import { TrackKey, type TrackKey as TrackKeyValue } from "@domain/model/entity-key";
@@ -25,7 +25,7 @@ async function fetchLyrics(providers: ProviderRegistryPort, track: Track): Promi
  * which stay in MediaService + the UI's React Query cache).
  *
  * The fetch is a spawned Task rather than work awaited inside the listener, so
- * a newer track supersedes a slow one by disposing it — `Task.dispose()` aborts
+ * a newer track supersedes a slow one by disposing it — disposal aborts
  * synchronously, which is what makes the swap race-free — and stating the
  * current track never blocks on a lyric request.
  */
@@ -38,11 +38,11 @@ export const lyricsPlugin = definePlugin({
     let lastTrackKey: TrackKeyValue | null | undefined;
     let inFlight: Task<void> | undefined;
 
-    ctx.on(CURRENT_TRACK_CHANGED, (track) => {
+    ctx.events.on(CURRENT_TRACK_CHANGED, (track) => {
       const key = track?.id ? TrackKey.of(track.providerId, track.id) : null;
       if (key === lastTrackKey) return;
       lastTrackKey = key;
-      void inFlight?.dispose();
+      void inFlight?.[asyncDisposeSymbol]();
 
       if (!track || key === null) {
         inFlight = undefined;
@@ -50,8 +50,10 @@ export const lyricsPlugin = definePlugin({
         return;
       }
 
-      inFlight = ctx.spawn(async (signal) => {
-        const lyrics = await abandonOnAbort(signal, () => fetchLyrics(ctx.providers, track));
+      inFlight = ctx.lifetime.spawn(async (signal) => {
+        const lyrics = await waitForResult(signal, () =>
+          fetchLyrics(ctx.dependencies.providers, track),
+        );
         broadcast(LYRICS_CHANGED, lyrics);
       });
     });

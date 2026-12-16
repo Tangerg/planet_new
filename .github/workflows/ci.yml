@@ -59,8 +59,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      # Derived from go.mod rather than hard-coded: on a beta line the generator
-      # and the runtime it generates against have to be the same release.
+      # Keep the generator on the same release as the Go and JS runtimes.
       - name: Install the Wails CLI pinned by go.mod
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
 
@@ -69,7 +68,10 @@ jobs:
 
       - name: Fail if the checked-in bindings drifted
         run: |
-          git diff --exit-code -- frontend/bindings || {
+          changes=$(git status --porcelain --untracked-files=all -- frontend/bindings)
+          if [ -n "$changes" ]; then
+            printf '%s\n' "$changes"
+            git diff -- frontend/bindings
             echo "::error file=frontend/bindings::Generated bindings are stale. Run 'make bindings' and commit the result."
             exit 1
-          }
+          fi

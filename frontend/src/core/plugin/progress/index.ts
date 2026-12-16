@@ -1,4 +1,5 @@
-import { definePlugin, service } from "dougong";
+import { definePlugin } from "dougong";
+import { service } from "dougong/contracts";
 import type { FormattedDuration, Progress } from "@domain/model/duration";
 import { InfinityDuration } from "@domain/model/duration";
 import { formatDuration, Minute, Second } from "@shared/time";
@@ -83,8 +84,8 @@ export const progressPlugin = definePlugin({
   requires: { audio: AUDIO_RUNTIME },
   provides: { progress: PROGRESS },
   setup(ctx) {
-    const runtime = new ProgressRuntime(ctx.audio.audioElement, broadcaster(ctx));
-    ctx.cleanup(() => runtime.release());
+    const runtime = new ProgressRuntime(ctx.dependencies.audio.audioElement, broadcaster(ctx));
+    ctx.lifetime.defer(() => runtime.release());
     return { progress: runtime };
   },
 });

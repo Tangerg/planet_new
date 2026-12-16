@@ -6,7 +6,7 @@ import { WebAudioRuntime } from "../infrastructure/audio";
 import { SystemRandom } from "../infrastructure/random";
 import { composePlanet } from "./composePlanet";
 
-import { resolveDesktopMediaAnalysisSource } from "@/infra/mediaSource";
+import { loopbackProxyUrl } from "@/infra/mediaSource";
 
 const env = import.meta.env;
 
@@ -66,11 +66,11 @@ export async function startPlanet(): Promise<Engine> {
   const { providers, active } = buildProviders(credentials);
 
   const host = await composePlanet({
-    audio: new WebAudioRuntime(),
+    createAudio: () => new WebAudioRuntime(),
     random: new SystemRandom(),
     providers,
     activeProviderId: active,
-    resolveAnalysisSource: resolveDesktopMediaAnalysisSource,
+    resolveAnalysisSource: loopbackProxyUrl,
   });
 
   return new Engine(host, credentials);

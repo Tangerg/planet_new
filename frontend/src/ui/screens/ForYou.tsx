@@ -53,6 +53,7 @@ export const ForYouScreen = React.memo(function ForYouScreen({
   const open = useMorphOpen();
   const { collMenu } = useScreenActions();
   const [chip, setChip] = useState(FOR_YOU_DEFAULT_FILTER);
+  const [now] = useState(() => new Date());
   const model = useMemo(
     () =>
       forYouScreenModel(
@@ -63,9 +64,9 @@ export const ForYouScreen = React.memo(function ForYouScreen({
           owner: t("forYou.dailyMixOwner"),
           description: t("forYou.dailyMixDescription"),
         },
-        new Date(),
+        now,
       ),
-    [daily, data, t],
+    [daily, data, now, t],
   );
   const { albums, artists, featured, filters, greetingKey, playlists, tiles } = model;
   const header = (

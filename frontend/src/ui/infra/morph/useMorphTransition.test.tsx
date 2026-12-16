@@ -19,7 +19,7 @@ const origin = {
   toJSON: () => ({}),
 } as DOMRect;
 
-function Harness({ onApi }: { onApi: (api: HarnessApi) => void }) {
+function Harness({ onApi, withHero }: { onApi: (api: HarnessApi) => void; withHero?: boolean }) {
   const [view, setView] = useState("xmb");
   const rootRef = useRef<HTMLDivElement>(null);
   const api = useMorphTransition(rootRef, view, setView, "xmb");
@@ -30,6 +30,11 @@ function Harness({ onApi }: { onApi: (api: HarnessApi) => void }) {
 
   return (
     <div ref={rootRef} data-testid="root">
+      {withHero && (
+        <div className="t-base">
+          <div data-hero data-testid="hero" />
+        </div>
+      )}
       <span data-testid="phase">{api.trans?.phase ?? "none"}</span>
     </div>
   );
@@ -57,6 +62,38 @@ describe("useMorphTransition", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("measures the destination relative to the view before the first animation frame", () => {
+    let api!: HarnessApi;
+    render(<Harness withHero onApi={(next) => (api = next)} />);
+    const hero = screen.getByTestId("hero");
+    hero.getBoundingClientRect = () => ({ ...origin, left: 45, top: 62, width: 300, height: 200 });
+
+    act(() => api.morph({}, origin));
+
+    expect(api.trans).toMatchObject({
+      phase: "start",
+      measured: true,
+      hero: true,
+      target: { left: 35, top: 42, width: 300, height: 200 },
+    });
+  });
+
+  it("runs both same-frame navigation intents without leaving a stale transition", () => {
+    let api!: HarnessApi;
+    const run = vi.fn<() => void>();
+    render(<Harness onApi={(next) => (api = next)} />);
+    act(() => {
+      api.morph({ run }, origin);
+      api.morph({ run }, origin);
+    });
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(api.trans).toBeNull();
+    act(() => api.morph({}, origin));
+    expect(api.trans?.phase).toBe("start");
+    expect(api.trans?.hero).toBe(false);
   });
 
   it("does not drop a navigation intent while a previous morph is still active", () => {

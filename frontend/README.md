@@ -6,7 +6,7 @@
 > - `@core`(`src/core`)应用/运行时:内核契约(注入的音频运行时 + 事实 Event token)+ 播放插件(playback/playqueue/progress/volume/lyric/analyser)+ Engine facade —— 依赖 domain。插件系统本身用外部库 **dougong**(`definePlugin` / `service` / `extensionPoint` / `event` / `createHost`),不自研。
 > - `@providers`(`src/providers`)基础设施:QQ/Netease/Spotify 网络适配器 + 本地库 Local(经 `@bindings`(Wails v3 生成)桥接 Go `backend/` 包:整洁架构 domain/application/sqlite/scan/media,扫盘 / SQLite / 回环媒体流)+ mappers,实现 domain 端口 —— 依赖 core+domain。
 > - `@/`(`src/ui`)表现层:逐字移植自示例 **Sonance Vibe**(XMB 启动器 + 共享元素切换)的播放器界面。
-> - `src/app`(组合根 `planet.ts` / `composePlanet.ts`)+ `src/main.tsx`(入口)在最外,把具体 provider + 插件装进 dougong Host 并 `await host.start()`。
+> - `src/app`(组合根 `planet.ts` / `composePlanet.ts`)+ `src/main.tsx`(入口)在最外,用 `host.change()` 声明插件和音源，依次执行 `plan`、`apply`、`start`。
 >
 > 依赖规则(单向):`@shared ← @domain ← @core ← @providers ← @/(ui) ← app`。先单包文件夹分层;待规模/团队增长再升级 workspace monorepo。
 >
@@ -75,10 +75,10 @@
 - **取数走 provider**:任何外部数据都经 `MusicProvider` + mapper + React Query;**组件不 fetch、不直连后端**。
 - **产品范围先行**:新增 provider/API 能力先看 `../doc/product-scope.md`;只接核心流媒体能力,不因为平台接口存在就把签到、任务、社交、播客、广播等能力带进产品。
 - **播放态唯一源是内核**:命令走 `Engine`(`engine.playback.*`,直达 Service 的方法调用),状态读 `usePlayQueueStore`;不在 UI 另存一份。
-- **能力只经 dougong 的原子**:一对一能力用 `service()`,开放集合用 `extensionPoint()`,状态事实用 `event()`(token 集中在 `@core/kernel/events`,避免插件互相 import 成环);依赖写进 `requires`,资源写进 `ctx.cleanup`。**不再手写 Plugin 基类 / Capability 注册表 / EventEmitter**(`check-layers` 会拦退役词汇)。
-- **事实广播是异步的**:`ctx.emit` 走微任务派发,`broadcaster()` 包成 fire-and-forget 并在 Lifetime 已 abort 时静默丢弃。测试里断言事实落地要先 flush 一次微任务队列;**断言初始值则不需要**,那条路径是同步读 getter。
-- **贴合库的原生做法,不自己搭脚手架**:能力探测用 `host.get(optional(T))`(不是自造 tryGet),图外读贡献集用 `host.contributions()`(不是塞一个空插件进图),日志用内核默认的 `console`(它会附带 InstanceMeta,自己拍平成字符串会把它丢掉)。库文档里给了范式的,照抄范式,别另发明一个签名。
-- **abort 是通知,不是抢占**:释放 Task / Lifetime / `host.stop()` 都会**等任务体 settle**。所以 `spawn` 里 await 一个不认 signal 的调用(HTTP、原生桥)会把关停卡死 —— 这类等待必须显式放弃(拿到 signal 后再决定要不要发起),且只用于「晚到无害、失败无害」的工作;握着独占资源或需要清理的,得换成真能取消的适配器。
+- **插件契约**从 `dougong/contracts` 导入 `service`、`extensionPoint`、`event`、`optional` 及契约类型。装配和运行时 API 从 `dougong` 导入。插件在 `requires` 声明依赖，通过 `ctx.dependencies` 读取。配置只传数据，音频工厂、随机源和 URL 解析函数通过插件工厂注入。
+- **服务生命周期**由 Host 管理。Engine 同步读写用 `host.useSync`，需要在异步操作中持有服务时用 `host.use`。服务引用只在回调内有效。注册表用 `using` 管理 `retain(entry)` 返回的租约，查找结束即归还。音源本身由适配器持有。
+- **事实事件**集中在 `@core/kernel/events`，用 `ctx.events.on` 订阅。Host 启动成功后才把初始音量和进度写入界面。恢复播放是同步命令，浏览器的播放结果由播放插件通过事件回报。关闭 Host 时无需等待浏览器完成播放请求。
+- **资源和任务**分别用 `ctx.lifetime.defer` 和 `ctx.lifetime.spawn` 管理。切歌时调用 `task[asyncDisposeSymbol]()` 取消上一首的任务。对可安全丢弃迟到结果的请求，用 `dougong/advanced` 的 `waitForResult` 提前结束等待。持有独占资源的操作必须支持实际取消。
 - **导航走 `view` 状态机**:屏幕切换调 `Shell` 的 `setView` / `openDetail`,深层卡片飞 morph 走 `useMorph()`(`MorphProvider` 提供,已取代早期的 `window.__MORPH` 全局);`view` 是收敛联合 `ShellScreenView`,不是裸 string。**不引路由库**(见 §5)。
 - **设计系统主体仍是那套移植的 class 体系,不重做、不机械全量 Tailwind 化**:可用 Tailwind 工具类增量补充,但 token 来自 `@theme`(镜像 `ui/styles/base.css`)、动态值留内联、视觉零回归;新样式跟随既有拆分方式**与组件同目录同名**落 `.css`,玻璃/morph keyframes 等复杂视觉留 CSS(见 §5)。
 - **vibe 屏幕保持纯展示**:数据 / 真实接线在 `Shell` / `ui/hooks/` / `ui/model/adapters/` 完成,屏幕只吃 props(布局与结构保持与示例一致,便于比对保真)。**同组必然同行的 props 用具名契约**(见 `TrackListBindings`),别逐屏抄一遍;**全局主题值(accent)不进 props**,就地 `useAccent()` —— 曾经 51 处 prop 声明只为传一个谁也没得选的值。

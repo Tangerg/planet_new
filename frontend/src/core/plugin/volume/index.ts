@@ -1,4 +1,5 @@
-import { definePlugin, service } from "dougong";
+import { definePlugin } from "dougong";
+import { service } from "dougong/contracts";
 import { Volume } from "@domain/model/volume";
 import { AUDIO_RUNTIME, broadcaster, VOLUME_CHANGED, type Broadcast } from "../../kernel";
 
@@ -49,6 +50,6 @@ export const volumePlugin = definePlugin({
   requires: { audio: AUDIO_RUNTIME },
   provides: { volume: VOLUME_CONTROL },
   setup(ctx) {
-    return { volume: new VolumeRuntime(ctx.audio.audioElement, broadcaster(ctx)) };
+    return { volume: new VolumeRuntime(ctx.dependencies.audio.audioElement, broadcaster(ctx)) };
   },
 });

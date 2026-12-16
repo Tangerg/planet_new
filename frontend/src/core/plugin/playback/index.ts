@@ -1,8 +1,9 @@
-import { definePlugin, service, type LifetimeOperations, type Task } from "dougong";
+import { asyncDisposeSymbol, definePlugin, type BackgroundTask, type Task } from "dougong";
+import { waitForResult } from "dougong/advanced";
+import { service } from "dougong/contracts";
 import type { Track } from "@domain/model/track";
 import { PlayState } from "@domain/model/play-state";
 import type { AudioOutputPort } from "@domain/ports/playback";
-import { abandonOnAbort } from "@shared/async";
 import {
   AUDIO_RUNTIME,
   broadcaster,
@@ -20,10 +21,10 @@ export const TRANSPORT = service<AudioOutputPort>("planet/transport");
 type TransportDeps = {
   readonly audioElement: HTMLAudioElement;
   readonly providers: ProviderRegistryPort;
-  readonly queue: PlayQueueRuntime;
+  readonly queue: Pick<PlayQueueRuntime, "next">;
   readonly broadcast: Broadcast;
   /** Owns the stream re-resolve, so teardown cancels one that is still in the air. */
-  readonly spawn: LifetimeOperations["spawn"];
+  readonly spawn: (task: BackgroundTask<void>) => Task<void>;
 };
 
 /**
@@ -33,13 +34,7 @@ type TransportDeps = {
  * into the `TRACK_ENDED` choreography fact the queue auto-advances on.
  */
 export class AudioPlaybackAdapter implements AudioOutputPort {
-  /**
-   * Invalidates a pending audio.play() continuation after pause/stop/release.
-   * Deliberately a counter and not a spawned Task: `audio.play()` owns no
-   * resource and honours no signal, so there is nothing here for a Lifetime to
-   * hold — only a question of whether this continuation is still the current
-   * one, which a synchronous bump answers exactly.
-   */
+  /** Native play() can settle after a pause, another track, or teardown. */
   private playGeneration = 0;
   /** Current track, kept so an `error` (expired stream URL) can re-resolve it. */
   private current: Track | undefined;
@@ -53,21 +48,20 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
     this.deps.audioElement.addEventListener("error", this.onError);
   }
 
-  async resume(): Promise<void> {
+  resume(): void {
     const audio = this.deps.audioElement;
     const generation = ++this.playGeneration;
     if (!audio.src) {
       this.deps.broadcast(PLAY_STATE_CHANGED, PlayState.STOPPED);
       return;
     }
-    try {
-      await audio.play();
-      if (generation !== this.playGeneration) return;
-      this.deps.broadcast(PLAY_STATE_CHANGED, PlayState.PLAYING);
-    } catch {
-      if (generation !== this.playGeneration) return;
-      this.deps.broadcast(PLAY_STATE_CHANGED, PlayState.STOPPED);
-    }
+    const publish = (state: PlayState) => {
+      if (generation === this.playGeneration) this.deps.broadcast(PLAY_STATE_CHANGED, state);
+    };
+    void audio.play().then(
+      () => publish(PlayState.PLAYING),
+      () => publish(PlayState.STOPPED),
+    );
   }
 
   pause(): void {
@@ -86,7 +80,7 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
     this.current = track;
     this.recovered = false;
     // Whatever the previous track was recovering is no longer wanted.
-    void this.recovery?.dispose();
+    void this.recovery?.[asyncDisposeSymbol]();
     // No playable URL (cleared queue, a source with no playback port, or a
     // Spotify track with no preview): stop and bail — the metadata already went out.
     if (!track?.playUrl) {
@@ -95,7 +89,7 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
     }
 
     this.deps.audioElement.src = track.playUrl;
-    void this.resume();
+    this.resume();
   };
 
   /**
@@ -105,7 +99,7 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
    */
   release(): void {
     this.halt();
-    void this.recovery?.dispose();
+    void this.recovery?.[asyncDisposeSymbol]();
     this.deps.audioElement.removeEventListener("ended", this.onEnded);
     this.deps.audioElement.removeEventListener("error", this.onError);
   }
@@ -137,15 +131,15 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
       return;
     }
     this.recovered = true;
-    void this.recovery?.dispose();
+    void this.recovery?.[asyncDisposeSymbol]();
     this.recovery = this.deps.spawn(async (signal) => {
-      const url = await abandonOnAbort(signal, () => this.resolveFreshUrl(track));
+      const url = await waitForResult(signal, () => this.resolveFreshUrl(track));
       if (!url) {
         this.deps.queue.next();
         return;
       }
       this.deps.audioElement.src = url;
-      void this.resume();
+      this.resume();
     });
   };
 
@@ -168,14 +162,14 @@ export const playbackPlugin = definePlugin({
   provides: { transport: TRANSPORT },
   setup(ctx) {
     const adapter = new AudioPlaybackAdapter({
-      audioElement: ctx.audio.audioElement,
-      providers: ctx.providers,
-      queue: ctx.queue,
+      audioElement: ctx.dependencies.audio.audioElement,
+      providers: ctx.dependencies.providers,
+      queue: ctx.dependencies.queue,
       broadcast: broadcaster(ctx),
-      spawn: ctx.spawn,
+      spawn: ctx.lifetime.spawn,
     });
-    ctx.on(CURRENT_TRACK_CHANGED, adapter.onCurrentChanged);
-    ctx.cleanup(() => adapter.release());
+    ctx.events.on(CURRENT_TRACK_CHANGED, adapter.onCurrentChanged);
+    ctx.lifetime.defer(() => adapter.release());
     return { transport: adapter };
   },
 });

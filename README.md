@@ -8,9 +8,14 @@
 
 ## 环境要求
 
-- **Go** 1.27+(确保 `go` 在 `PATH`,通常需 `/usr/local/go/bin` 与 `~/go/bin`)
-- **Node** —— 版本由仓库根目录的 `.nvmrc` 决定(当前 24 LTS),`nvm use` 即可对齐;CI 读的是同一个文件。配 **Yarn**(classic 1.x)
-- **Wails CLI v3**(命令名是 `wails3`)。版本由 `go.mod` 决定——在 beta 线上,生成器必须与它生成所针对的运行时同版本,所以照 CI 的做法从 `go.mod` 取:
+- **Go** 工具链版本由 `go.mod` 指定，请将 `go` 和 `~/go/bin` 加入 `PATH`。macOS 最低支持 13，Linux 默认构建需要 GTK 4.14+ 和 WebKitGTK 6.0。
+- **Node** 使用仓库根目录 `.nvmrc` 指定的 LTS 版本。首次运行用 `nvm install`，之后用 `nvm use`。**Yarn Classic** 的版本由 `frontend/package.json` 中的 `packageManager` 指定。
+
+  ```bash
+  npm install --global "$(node -p "require('./frontend/package.json').packageManager")"
+  ```
+
+- **Wails CLI v3** 的生成器、Go 模块和 `@wailsio/runtime` 使用同一版本。按 CI 的方式从 `go.mod` 取版本并安装 `wails3`。
 
   ```bash
   go install github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)

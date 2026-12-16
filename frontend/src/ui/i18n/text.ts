@@ -9,7 +9,8 @@ export function localize(t: TFunction, value: LocalizedText): string;
 export function localize(t: TFunction, value: LocalizedText | undefined): string | undefined;
 export function localize(t: TFunction, value: LocalizedText | undefined): string | undefined {
   if (!value) return undefined;
-  return "text" in value ? value.text : t(value.key, value.values);
+  if ("text" in value) return value.text;
+  return value.values ? t(value.key, value.values) : t(value.key);
 }
 
 export function localizeJoined(

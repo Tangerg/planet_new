@@ -100,7 +100,7 @@ describe("core application flow", () => {
     const host = await composePlanet({
       providers: [first, second],
       activeProviderId: firstId,
-      audio,
+      createAudio: () => audio,
       random: { next: () => 0.5 },
       resolveAnalysisSource: async (url) => url,
     });
@@ -130,9 +130,18 @@ describe("core application flow", () => {
     expect(audioElement.src).toBe("https://audio.test/scenario-first/two");
     expect(second.resolveCalls).toEqual([]);
 
+    engine.playback.pause();
+    const pending = Promise.withResolvers<void>();
+    audioElement.play.mockReturnValueOnce(pending.promise);
+    engine.playback.togglePlay(false);
+    expect(audioElement.play).toHaveBeenCalledTimes(3);
     await engine.dispose();
+    pending.resolve();
+    await flush();
     expect(disposeAudio).toHaveBeenCalledTimes(1);
     expect(audioElement.pause).toHaveBeenCalled();
-    expect(() => engine.sources.activeId).toThrow("not active");
+    expect(() => engine.sources.activeId).toThrow(
+      expect.objectContaining({ code: "SERVICE_UNAVAILABLE" }),
+    );
   });
 });

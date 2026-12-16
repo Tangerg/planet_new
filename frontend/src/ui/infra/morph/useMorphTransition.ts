@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
+import { useEventCallback } from "@/hooks/useEventCallback";
 import type { MorphFn } from "./context";
 
 export const MORPH_SEC = 0.48;
@@ -66,12 +67,10 @@ export function useMorphTransition<V extends string>(
   launcherView: V,
 ) {
   const [trans, setTrans] = useState<Transition<V> | null>(null);
-  const transRef = useRef<Transition<V> | null>(null);
   const lastTile = useRef<MorphLastTile | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const rafIds = useRef<number[]>([]);
-  const transitionRun = useRef(0);
-  transRef.current = trans;
+  const transitionRun = useRef<symbol | null>(null);
 
   const reduceMo = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const clearTimers = () => {
@@ -86,9 +85,8 @@ export function useMorphTransition<V extends string>(
   }, []);
 
   const abortTransition = useCallback(() => {
-    transitionRun.current++;
     clearAll();
-    transRef.current = null;
+    transitionRun.current = null;
     setTrans(null);
   }, [clearAll]);
 
@@ -99,8 +97,7 @@ export function useMorphTransition<V extends string>(
     };
   }, []);
 
-  const relRect = (r: DOMRect): Rect => {
-    const v = viewRef.current!.getBoundingClientRect();
+  const relRect = (r: DOMRect, v: DOMRect): Rect => {
     return {
       left: r.left - v.left,
       top: r.top - v.top,
@@ -115,12 +112,11 @@ export function useMorphTransition<V extends string>(
     return { left: 0, top: 0, width: v.width, height: v.height, borderRadius: 0 };
   };
 
-  const heroRect = (sel: string): Rect | null => {
-    const root = viewRef.current;
+  const heroRect = (root: HTMLDivElement | null): Rect | null => {
     if (!root) return null;
-    const el = root.querySelector(sel);
+    const el = root.querySelector(".t-base [data-hero]");
     if (!el) return null;
-    const r: Rect = relRect(el.getBoundingClientRect());
+    const r = relRect(el.getBoundingClientRect(), root.getBoundingClientRect());
     const br = getComputedStyle(el).borderTopLeftRadius;
     r.borderRadius = br && br !== "0px" ? br : 0;
     return r;
@@ -128,7 +124,7 @@ export function useMorphTransition<V extends string>(
 
   const startForward = useCallback<MorphFn>(
     (item, rect) => {
-      if (transRef.current) {
+      if (transitionRun.current) {
         abortTransition();
         item.run?.();
         return;
@@ -138,9 +134,9 @@ export function useMorphTransition<V extends string>(
         return;
       }
       clearAll();
-      const o = relRect(rect);
-      const origin = { ...o, borderRadius: item.radius ?? 0 };
       const vw = viewRef.current.getBoundingClientRect();
+      const o = relRect(rect, vw);
+      const origin = { ...o, borderRadius: item.radius ?? 0 };
       const px = o.left + o.width / 2,
         py = o.top + o.height / 2;
       const clipR = Math.hypot(Math.max(px, vw.width - px), Math.max(py, vw.height - py));
@@ -160,13 +156,13 @@ export function useMorphTransition<V extends string>(
         hero: null,
         measured: false,
       };
-      const runId = ++transitionRun.current;
-      transRef.current = next;
+      const runId = Symbol();
+      transitionRun.current = runId;
       setTrans(next);
       timers.current.push(
         setTimeout(() => {
           if (transitionRun.current !== runId) return;
-          transRef.current = null;
+          transitionRun.current = null;
           setTrans(null);
         }, MORPH_FAILSAFE_MS),
       );
@@ -175,7 +171,7 @@ export function useMorphTransition<V extends string>(
   );
 
   const startReverse = useCallback(() => {
-    if (transRef.current) {
+    if (transitionRun.current) {
       abortTransition();
       setView(launcherView);
       return;
@@ -187,7 +183,7 @@ export function useMorphTransition<V extends string>(
       return;
     }
     clearAll();
-    const src = heroRect(".t-base [data-hero]");
+    const src = heroRect(viewRef.current);
     const o = lt.origin;
     const vw = viewRef.current.getBoundingClientRect();
     const px = o.left + o.width / 2,
@@ -207,14 +203,14 @@ export function useMorphTransition<V extends string>(
       hero: !!src,
       measured: true,
     };
-    const runId = ++transitionRun.current;
-    transRef.current = next;
+    const runId = Symbol();
+    transitionRun.current = runId;
     setTrans(next);
     setView(launcherView);
     timers.current.push(
       setTimeout(() => {
         if (transitionRun.current !== runId) return;
-        transRef.current = null;
+        transitionRun.current = null;
         setTrans(null);
       }, 1400),
     );
@@ -225,7 +221,7 @@ export function useMorphTransition<V extends string>(
         timers.current.push(
           setTimeout(() => {
             if (transitionRun.current !== runId) return;
-            transRef.current = null;
+            transitionRun.current = null;
             setTrans(null);
           }, MORPH_CLEAR_MS),
         );
@@ -235,19 +231,18 @@ export function useMorphTransition<V extends string>(
     rafIds.current.push(revId1);
   }, [view]);
 
-  const startForwardRef = useRef(startForward);
-  startForwardRef.current = startForward;
-  const morph = useCallback<MorphFn>((source, rect) => startForwardRef.current(source, rect), []);
+  const morph = useEventCallback(startForward);
 
   useLayoutEffect(() => {
     if (!trans || trans.dir !== "fwd" || trans.measured) return;
-    const hero = heroRect(".t-base [data-hero]");
-    setTrans((t) => t && { ...t, target: hero || t.target, hero: !!hero, measured: true });
+    const hero = heroRect(viewRef.current);
+    setTrans({ ...trans, target: hero ?? trans.target, hero: !!hero, measured: true });
   }, [trans]);
 
   useEffect(() => {
     if (!trans || trans.dir !== "fwd" || !trans.measured || trans.phase !== "start") return;
     const runId = transitionRun.current;
+    if (!runId) return;
     const outer = requestAnimationFrame(() => {
       const inner = requestAnimationFrame(() => {
         if (transitionRun.current !== runId) return;
@@ -261,7 +256,7 @@ export function useMorphTransition<V extends string>(
         timers.current.push(
           setTimeout(() => {
             if (transitionRun.current !== runId) return;
-            transRef.current = null;
+            transitionRun.current = null;
             setTrans(null);
           }, MORPH_CLEAR_MS),
         );

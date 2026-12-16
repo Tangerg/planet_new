@@ -1,4 +1,5 @@
-import { event, type Event, type LifetimeOperations, type Logger } from "dougong";
+import type { EventArguments, PluginContext } from "dougong";
+import { event, type Event } from "dougong/contracts";
 
 import type { FormattedDuration, Progress } from "@domain/model/duration";
 import type { Lyric } from "@domain/model/lyric";
@@ -30,22 +31,15 @@ export const VOLUME_CHANGED = event<number>("planet/volume/changed");
 export const LYRICS_CHANGED = event<readonly Lyric[]>("planet/lyrics/changed");
 
 /**
- * Mirrors the kernel's emit arity so a payload-less fact takes no argument. The
- * kernel keeps its own copy of this conditional internal, so this is the one
- * place the shape is restated; `FactSource` below binds to the real signature.
- */
-type FactArguments<T> = [T] extends [void] ? [payload?: T] : [payload: T];
-
-/**
  * States a fact without waiting for the reactions to it. Plugins broadcast from
  * synchronous command paths (a transport call, a DOM event handler), so a slow
  * or failing listener must not surface as a rejected promise inside the plugin
  * that merely reported what happened.
  */
-export type Broadcast = <T>(fact: Event<T>, ...payload: FactArguments<T>) => void;
+export type Broadcast = <T>(fact: Event<T>, ...payload: EventArguments<T>) => void;
 
 /** The slice of a dougong plugin context a broadcaster needs. */
-type FactSource = Pick<LifetimeOperations, "emit" | "signal"> & { readonly log: Logger };
+type FactSource = Pick<PluginContext, "events" | "lifetime" | "logger">;
 
 export function broadcaster(source: FactSource): Broadcast {
   return (fact, ...payload) => {
@@ -53,9 +47,10 @@ export function broadcaster(source: FactSource): Broadcast {
     // after the graph stopped, a DOM handler firing during teardown. A fact
     // stated then has no audience, so drop it here instead of letting the
     // kernel reject and reporting a routine teardown race as a failure.
-    if (source.signal.aborted) return;
-    void source.emit(fact, ...payload).catch((error: unknown) => {
-      source.log.error(`Listeners of '${fact.id}' failed`, error);
+    if (source.lifetime.signal.aborted) return;
+    void source.events.emit(fact, ...payload).catch((error: unknown) => {
+      if (source.lifetime.signal.aborted) return;
+      source.logger.error(`Listeners of '${fact.id}' failed`, error);
     });
   };
 }

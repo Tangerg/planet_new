@@ -1,34 +1,43 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AnalyserPort } from "../plugin/audio-engine";
+import { definePlugin } from "dougong";
+import { AUDIO_ANALYSER } from "../plugin/audio-engine";
+import { startTestHost } from "../testing/startTestHost";
 import { AudioAnalysisService } from "./AudioAnalysisService";
 
-function makeService(analyser?: Partial<AnalyserNode>) {
-  const port = (): AnalyserPort | undefined =>
-    analyser ? { analyser: () => analyser as AnalyserNode } : undefined;
-  return { service: new AudioAnalysisService(port) };
+async function makeService(analyser?: () => Partial<AnalyserNode>) {
+  const host = await startTestHost((change) => {
+    if (analyser) {
+      change.install("analyser", {
+        plugin: definePlugin({
+          name: "test.analyser",
+          provides: { analyser: AUDIO_ANALYSER },
+          setup: () => ({ analyser: { analyser: () => analyser() as AnalyserNode } }),
+        }),
+      });
+    }
+  });
+  return new AudioAnalysisService(host);
 }
 
 describe("AudioAnalysisService", () => {
-  it("reports a failed sample when the analyser Service is absent", () => {
-    const { service } = makeService();
+  it("reports a failed sample when the analyser Service is absent", async () => {
+    const service = await makeService();
 
     expect(service.sampleFrequencyData(new Uint8Array(1))).toBe(false);
   });
 
-  it("reports a failed sample when a mounted analyser faults mid-frame", () => {
+  it("reports a failed sample when a mounted analyser faults mid-frame", async () => {
     // Distinct from absence: the probe exists but cannot build its graph right
     // now (suspended context, stale stream). Both answer the caller with false.
-    const service = new AudioAnalysisService(() => ({
-      analyser: () => {
-        throw new Error("probe unavailable");
-      },
-    }));
+    const service = await makeService(() => {
+      throw new Error("probe unavailable");
+    });
 
     expect(service.sampleFrequencyData(new Uint8Array(1))).toBe(false);
   });
 
-  it("configures and samples the shared analyser", () => {
+  it("configures and samples the shared analyser", async () => {
     const getByteFrequencyData = vi.fn<(target: Uint8Array<ArrayBuffer>) => void>((target) =>
       target.set([0, 128, 255, 64]),
     );
@@ -40,7 +49,7 @@ describe("AudioAnalysisService", () => {
       maxDecibels: -30,
       getByteFrequencyData,
     };
-    const { service } = makeService(analyser);
+    const service = await makeService(() => analyser);
     const target = new Uint8Array(4);
 
     expect(
@@ -60,13 +69,13 @@ describe("AudioAnalysisService", () => {
     expect(getByteFrequencyData).toHaveBeenCalledTimes(1);
   });
 
-  it("does not sample into a mismatched buffer", () => {
+  it("does not sample into a mismatched buffer", async () => {
     const getByteFrequencyData = vi.fn<(target: Uint8Array<ArrayBuffer>) => void>();
-    const { service } = makeService({
+    const service = await makeService(() => ({
       fftSize: 128,
       frequencyBinCount: 4,
       getByteFrequencyData,
-    });
+    }));
 
     expect(service.sampleFrequencyData(new Uint8Array(2), { fftSize: 128 })).toBe(false);
     expect(getByteFrequencyData).not.toHaveBeenCalled();

@@ -1,4 +1,6 @@
-import type { AnalyserPort } from "../plugin/audio-engine";
+import type { Host } from "dougong";
+import { optional } from "dougong/contracts";
+import { AUDIO_ANALYSER } from "../plugin/audio-engine";
 
 export type FrequencyData = Uint8Array<ArrayBuffer>;
 
@@ -11,6 +13,7 @@ export type AudioAnalysisOptions = {
 };
 
 const DEFAULT_FFT_SIZE = 128;
+const optionalAnalyser = optional(AUDIO_ANALYSER);
 
 /**
  * Read-only audio analysis use case. It exposes the shared analyser probe
@@ -25,38 +28,39 @@ const DEFAULT_FFT_SIZE = 128;
  * absent Service, not a thrown error.
  */
 export class AudioAnalysisService {
-  constructor(private readonly port: () => AnalyserPort | undefined) {}
+  constructor(private readonly host: Pick<Host, "useSync">) {}
 
   frequencyBinCount(fftSize = DEFAULT_FFT_SIZE): number {
     return Math.max(1, Math.floor(fftSize / 2));
   }
 
   sampleFrequencyData(target: FrequencyData, options: AudioAnalysisOptions = {}): boolean {
-    const port = this.port();
-    if (!port) return false;
+    return this.host.useSync(optionalAnalyser, (port) => {
+      if (!port) return false;
 
-    try {
-      const analyser = port.analyser();
-      const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
-      if (analyser.fftSize !== fftSize) analyser.fftSize = fftSize;
-      if (
-        options.smoothingTimeConstant !== undefined &&
-        analyser.smoothingTimeConstant !== options.smoothingTimeConstant
-      ) {
-        analyser.smoothingTimeConstant = options.smoothingTimeConstant;
-      }
-      if (options.minDecibels !== undefined && analyser.minDecibels !== options.minDecibels) {
-        analyser.minDecibels = options.minDecibels;
-      }
-      if (options.maxDecibels !== undefined && analyser.maxDecibels !== options.maxDecibels) {
-        analyser.maxDecibels = options.maxDecibels;
-      }
-      if (target.length !== analyser.frequencyBinCount) return false;
+      try {
+        const analyser = port.analyser();
+        const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
+        if (analyser.fftSize !== fftSize) analyser.fftSize = fftSize;
+        if (
+          options.smoothingTimeConstant !== undefined &&
+          analyser.smoothingTimeConstant !== options.smoothingTimeConstant
+        ) {
+          analyser.smoothingTimeConstant = options.smoothingTimeConstant;
+        }
+        if (options.minDecibels !== undefined && analyser.minDecibels !== options.minDecibels) {
+          analyser.minDecibels = options.minDecibels;
+        }
+        if (options.maxDecibels !== undefined && analyser.maxDecibels !== options.maxDecibels) {
+          analyser.maxDecibels = options.maxDecibels;
+        }
+        if (target.length !== analyser.frequencyBinCount) return false;
 
-      analyser.getByteFrequencyData(target);
-      return true;
-    } catch {
-      return false;
-    }
+        analyser.getByteFrequencyData(target);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 }

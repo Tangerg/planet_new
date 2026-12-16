@@ -1,20 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { definePlugin } from "dougong";
+import { startTestHost } from "../testing/startTestHost";
 
 import { ProviderId, type PlaybackResolver } from "@domain";
 import type { Track, TrackPlayUrl } from "@domain/model/track";
 
-import type { Host } from "dougong";
-import { PLAY_QUEUE } from "../plugin/playqueue";
+import { PLAY_QUEUE, PlayQueueRuntime } from "../plugin/playqueue";
 import { PlaybackResolutionError, PlaybackService } from "./PlaybackService";
-
-type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
-function defer<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
 
 const TEST_PROVIDER_ID = ProviderId.of("test");
 
@@ -27,23 +19,25 @@ const track = (id: string, providerId = TEST_PROVIDER_ID): Track => ({
   artists: [],
 });
 
-/** Minimal harness: a fake queue Service + a provider stub. play() only ever
- *  touches PLAY_QUEUE and the provider, so nothing else needs resolving. */
-function makeService(
+/** Queue commands only need the real queue and a stub provider. */
+async function makeService(
   resolver: Partial<PlaybackResolver>,
   additionalResolvers: Partial<PlaybackResolver>[] = [],
 ) {
-  const playNow = vi.fn<(tracks: readonly Track[], start?: Track) => void>();
-  const setShuffle = vi.fn<(enabled: boolean) => void>();
-  const addNext = vi.fn<(track: Track) => void>();
-  const clear = vi.fn<() => void>();
-  const queue = { playNow, setShuffle, addNext, clear } as unknown;
-  const host = {
-    get: (token: unknown) => {
-      if (token !== PLAY_QUEUE) throw new Error("unexpected Service lookup");
-      return queue;
-    },
-  } as unknown as Host;
+  const queue = new PlayQueueRuntime({ next: () => 0.5 }, () => {});
+  const playNow = vi.spyOn(queue, "playNow");
+  const setShuffle = vi.spyOn(queue, "setShuffle");
+  const addNext = vi.spyOn(queue, "addNext");
+  const clear = vi.spyOn(queue, "clear");
+  const host = await startTestHost((change) => {
+    change.install("queue", {
+      plugin: definePlugin({
+        name: "test.queue",
+        provides: { queue: PLAY_QUEUE },
+        setup: () => ({ queue }),
+      }),
+    });
+  });
 
   const complete = (partial: Partial<PlaybackResolver>, index: number): PlaybackResolver => {
     return {
@@ -71,8 +65,8 @@ function makeService(
 }
 
 describe("PlaybackService.play", () => {
-  it("exposes the active resolver's playback policy", () => {
-    const { service } = makeService({
+  it("exposes the active resolver's playback policy", async () => {
+    const { service } = await makeService({
       policy: { canResolveFullPlayback: false, canUsePreviewPlayback: true },
     });
     expect(service.playbackPolicy()).toEqual({
@@ -84,7 +78,7 @@ describe("PlaybackService.play", () => {
   it("still switches track when play-URL resolution fails (resilient fallback)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const cause = new Error("resolve failed");
-    const { service, playNow } = makeService({
+    const { service, playNow } = await makeService({
       resolve: async () => {
         throw cause;
       },
@@ -110,7 +104,7 @@ describe("PlaybackService.play", () => {
   });
 
   it("reports complete, partial and unresolved provider reads without conflating them", async () => {
-    const complete = makeService({
+    const complete = await makeService({
       resolve: async (ids) =>
         ids.map((playbackId) => ({ playbackId, playUrl: `test://${playbackId}` })),
     });
@@ -121,7 +115,7 @@ describe("PlaybackService.play", () => {
       resolutions: [{ status: "resolved", requested: 2, resolved: 2 }],
     });
 
-    const partial = makeService({
+    const partial = await makeService({
       resolve: async () => [
         { playbackId: "a", playUrl: "test://a" },
         { playbackId: "a", playUrl: "test://a-duplicate" },
@@ -136,7 +130,7 @@ describe("PlaybackService.play", () => {
       },
     );
 
-    const unresolved = makeService({
+    const unresolved = await makeService({
       resolve: async () => [{ playbackId: "not-requested", playUrl: "test://other" }],
     });
     await expect(
@@ -150,7 +144,7 @@ describe("PlaybackService.play", () => {
   it("reports when resolution was unnecessary or its owning source disappeared", async () => {
     const resolve = vi.fn<PlaybackResolver["resolve"]>(async () => []);
     const ready = { ...track("ready"), playUrl: "test://ready" };
-    const available = makeService({ resolve });
+    const available = await makeService({ resolve });
     await expect(available.service.play([ready], ready)).resolves.toMatchObject({
       status: "started",
       resolutions: [{ status: "notRequired", providerId: TEST_PROVIDER_ID }],
@@ -169,9 +163,12 @@ describe("PlaybackService.play", () => {
   });
 
   it("drops a stale play() whose slow resolution lands after a newer one (generation guard)", async () => {
-    const deferreds = [defer<TrackPlayUrl[]>(), defer<TrackPlayUrl[]>()];
+    const deferreds = [
+      Promise.withResolvers<TrackPlayUrl[]>(),
+      Promise.withResolvers<TrackPlayUrl[]>(),
+    ];
     let call = 0;
-    const { service, playNow } = makeService({
+    const { service, playNow } = await makeService({
       resolve: () => deferreds[call++].promise,
     });
 
@@ -191,10 +188,10 @@ describe("PlaybackService.play", () => {
   });
 
   it("drops a stale resolution across a rapid provider switch", async () => {
-    const activePending = defer<TrackPlayUrl[]>();
-    const otherPending = defer<TrackPlayUrl[]>();
+    const activePending = Promise.withResolvers<TrackPlayUrl[]>();
+    const otherPending = Promise.withResolvers<TrackPlayUrl[]>();
     const otherId = ProviderId.of("other");
-    const { service, playNow } = makeService({ resolve: () => activePending.promise }, [
+    const { service, playNow } = await makeService({ resolve: () => activePending.promise }, [
       { providerId: otherId, resolve: () => otherPending.promise },
     ]);
 
@@ -215,8 +212,8 @@ describe("PlaybackService.play", () => {
   });
 
   it("does not revive a cleared queue when an older play() resolves late", async () => {
-    const pending = defer<TrackPlayUrl[]>();
-    const { service, playNow, clear } = makeService({
+    const pending = Promise.withResolvers<TrackPlayUrl[]>();
+    const { service, playNow, clear } = await makeService({
       resolve: () => pending.promise,
     });
 
@@ -237,7 +234,7 @@ describe("PlaybackService.play", () => {
     const oldResolve = vi.fn<PlaybackResolver["resolve"]>(async (ids) =>
       ids.map((playbackId) => ({ playbackId, playUrl: `old://${playbackId}` })),
     );
-    const { service, playNow } = makeService({ resolve: activeResolve }, [
+    const { service, playNow } = await makeService({ resolve: activeResolve }, [
       { providerId: oldSourceId, diagnosticName: "old", resolve: oldResolve },
     ]);
     const queued = track("song", oldSourceId);
@@ -251,7 +248,7 @@ describe("PlaybackService.play", () => {
 
   it("keeps identical playback ids isolated between providers in a mixed queue", async () => {
     const otherId = ProviderId.of("other");
-    const { service, playNow } = makeService(
+    const { service, playNow } = await makeService(
       {
         resolve: async () => [{ playbackId: "same", playUrl: "test://same" }],
       },
@@ -275,7 +272,7 @@ describe("PlaybackService.play", () => {
   });
 
   it("shufflePlay turns shuffle on before starting; an empty list is a no-op", async () => {
-    const { service, playNow, setShuffle } = makeService({});
+    const { service, playNow, setShuffle } = await makeService({});
 
     await expect(service.shufflePlay([])).resolves.toEqual({ status: "empty", resolutions: [] });
     expect(setShuffle).not.toHaveBeenCalled();
@@ -288,8 +285,8 @@ describe("PlaybackService.play", () => {
     expect(playNow).toHaveBeenCalledTimes(1);
   });
 
-  it("routes play-next queue edits through the queue capability", () => {
-    const { service, addNext } = makeService({});
+  it("routes play-next queue edits through the queue capability", async () => {
+    const { service, addNext } = await makeService({});
     const queued = track("next");
 
     service.addNextToQueue(queued);

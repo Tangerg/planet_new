@@ -1,5 +1,5 @@
 import { errorMessage, warn } from "@shared/debug";
-import { abandonOnAbort } from "@shared/async";
+import { waitForResult } from "dougong/advanced";
 
 import {
   directMediaAnalysisSource,
@@ -69,7 +69,7 @@ export class AudioAnalysisProbe {
     this.pause();
     let analysisUrl: string;
     try {
-      analysisUrl = await abandonOnAbort(signal, () =>
+      analysisUrl = await waitForResult(signal, () =>
         resolveAnalysisSourceUrl(this.resolveAnalysisSource, playUrl),
       );
     } catch {

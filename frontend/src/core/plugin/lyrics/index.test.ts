@@ -47,22 +47,24 @@ async function mount(lyric: LyricProvider["lyric"], additionalProviders: MusicSo
   let announce!: (current: Track | undefined) => Promise<void>;
   const driver = definePlugin({
     name: "test.lyrics-driver",
-    setup(ctx) {
-      ctx.on(LYRICS_CHANGED, (lines) => emitted.push(lines));
-      announce = (current) => ctx.emit(CURRENT_TRACK_CHANGED, current);
+    setup({ events }) {
+      events.on(LYRICS_CHANGED, (lines) => emitted.push(lines));
+      announce = (current) => events.emit(CURRENT_TRACK_CHANGED, current);
     },
   });
 
   const host = createHost({ name: "lyrics-test" });
-  host.install(
-    definePlugin({
+  const initial = host.change();
+  initial.install("registry", {
+    plugin: definePlugin({
       name: "test.provider-registry",
       provides: { registry: PROVIDER_REGISTRY },
       setup: () => ({ registry }),
     }),
-  );
-  host.install(lyricsPlugin);
-  host.install(driver);
+  });
+  initial.install("lyrics", { plugin: lyricsPlugin });
+  initial.install("driver", { plugin: driver });
+  await host.apply(await host.plan(initial));
   await host.start();
 
   /** Announce a track and let the fire-and-forget lyrics fact land. */

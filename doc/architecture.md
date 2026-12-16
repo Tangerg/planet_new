@@ -153,20 +153,20 @@ SQLite startup applies ordered, transactional migrations tracked by `PRAGMA user
 
 ## 5. Core Kernel
 
-The plugin system is the external **dougong** package, not a local one. Plugins are written with the library's own primitives — `definePlugin`, `service()`, `extensionPoint()`, `event()` — and installed on a `createHost()` Host. What `core/kernel` adds is only the two contracts this application composes on top:
+Plugins use `dougong/contracts` for services, events, extension points and optional requirements. The root `dougong` entry provides composition and execution APIs. Two shared contracts live in `core/kernel`.
 
 | Piece         | Path                 | Purpose                                                                                            |
 | ------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
 | Audio runtime | `core/kernel/audio.ts` | The `AUDIO_RUNTIME` Service and the plugin that publishes the injected browser audio and owns its release. |
 | Fact tokens   | `core/kernel/events.ts` | The Events plugins exchange, declared in one module so reacting to a fact never means importing its author. |
 
-Which primitive a capability uses is a decision, not a habit: one-to-one capabilities are a `service()`, open sets are an `extensionPoint()` (every music source contributes itself to `MUSIC_SOURCES`), and state facts are an `event()`. Commands like `playback.play()` are direct Service method calls; facts like the current track changing are broadcast.
+`composePlanet` registers installations in one `host.change()`, validates the change with `host.plan`, applies it and starts the Host. The Host orders setup by service dependencies and releases resources on shutdown or failed startup. Plain configuration carries the default provider ID. Plugin factories capture the audio factory, random source and analysis URL resolver.
 
-Install order is not startup order. `composePlanet` reads as an inventory because the Host derives the activation order from the Service and ExtensionPoint edges each plugin declares, rolls back the whole transaction if a setup fails, and releases Lifetimes in reverse.
+Engine uses `host.useSync` for queue commands, source selection and analyser sampling. Each callback finishes before the service is released. An operation that needs a service across an asynchronous boundary uses `host.use`. Each provider contributes a lookup function to `MUSIC_SOURCES`. The registry holds the lease only while calling that function. Adapter-owned sources can finish requests after their installation is removed.
 
-Two consequences worth knowing before touching a plugin. Broadcasting is asynchronous — `ctx.emit` dispatches on a microtask, so `broadcaster()` wraps it fire-and-forget and drops silently once its Lifetime has aborted; a test asserting a fact landed must flush the microtask queue first, while asserting an initial value need not, because that path reads a Service getter synchronously. And abort is a notification rather than pre-emption: releasing a Task or stopping the Host waits for the body to settle, so awaiting an uncancellable call inside `spawn` would hang shutdown — such waits go through `abandonOnAbort`, and only for work that is harmless to finish late and harmless to fail unobserved.
+The store bridge subscribes to facts through `ctx.events.on`. After `host.start()` succeeds, the application seeds volume and progress before rendering. Later updates use `ctx.events.emit` through `broadcaster()`. The plugin lifetime owns lyric requests, analysis loads and stream recovery tasks. For requests that can safely complete late, `waitForResult` from `dougong/advanced` lets the task stop waiting on cancellation.
 
-The kernel constructs no browser resources. `WebAudioRuntime` owns the audible element, analysis elements and `AudioContext`; it is injected through `AudioRuntimePort` and released exactly once by its plugin's Lifetime cleanup, whether the graph stops normally or a sibling's setup rolls the transaction back. `PlayQueue` receives a `RandomSource`, so shuffle tests do not depend on ambient randomness. Pending `audio.play()` continuations are generation-guarded and cannot publish after a pause, stop or release.
+The audio plugin creates a fresh `WebAudioRuntime` through the injected factory during setup. Its lifetime releases the audible element and `AudioContext` exactly once. Resume is a synchronous command. The playback plugin reports the eventual `audio.play()` result through events and discards it after a pause, track change or release. This keeps shutdown independent of a pending browser request.
 
 ---
 
@@ -179,7 +179,7 @@ The kernel constructs no browser resources. `WebAudioRuntime` owns the audible e
 - `engine.identity` coordinates the active identity gateway with validated on-device session storage.
 - `engine.engagement` owns provider-backed Likes, Comments and PlayRecord use cases; session-only history remains a UI projection.
 - `engine.library` reads logged-in user library features when supported.
-- `engine.events` exposes kernel state events for store bridges and UI hooks.
+- `engine.audio` samples the optional analyser for visualizers.
 - `engine.sources` exposes only source ids, the active id and the selection command; concrete provider capabilities stay inside Engine/plugin composition.
 
 This keeps React from resolving plugins directly or importing concrete providers.

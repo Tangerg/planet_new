@@ -1,4 +1,5 @@
-import { definePlugin, service } from "dougong";
+import { definePlugin } from "dougong";
+import { service } from "dougong/contracts";
 import type { Track } from "@domain/model/track";
 import { PlayQueue, type RandomSource } from "@domain/model/play-queue";
 import { RepeatMode, nextRepeatMode } from "@domain/model/repeat";
@@ -127,13 +128,15 @@ export type PlayQueueConfig = {
  * queue must not restart when the transport is replaced, and the transport
  * already depends on the queue for its own skip-on-error path.
  */
-export const playQueuePlugin = definePlugin({
-  name: "planet.play-queue",
-  provides: { queue: PLAY_QUEUE },
-  setup(ctx, config: PlayQueueConfig) {
-    const runtime = new PlayQueueRuntime(config.random, broadcaster(ctx));
-    ctx.on(TRACK_ENDED, () => runtime.advanceAfterTrackEnd());
-    ctx.cleanup(() => runtime.release());
-    return { queue: runtime };
-  },
-});
+export function playQueuePlugin(config: PlayQueueConfig) {
+  return definePlugin({
+    name: "planet.play-queue",
+    provides: { queue: PLAY_QUEUE },
+    setup(ctx) {
+      const runtime = new PlayQueueRuntime(config.random, broadcaster(ctx));
+      ctx.events.on(TRACK_ENDED, () => runtime.advanceAfterTrackEnd());
+      ctx.lifetime.defer(() => runtime.release());
+      return { queue: runtime };
+    },
+  });
+}

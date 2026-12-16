@@ -3,14 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { MediaAnalysisSourceResolver } from "../media-source";
 import { AudioAnalysisProbe } from "./analysis-probe";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function makeProbeElement(currentTime = 0) {
   const probe = {
     src: "",
@@ -132,8 +124,16 @@ describe("AudioAnalysisProbe", () => {
     expect(createdProbe.play).not.toHaveBeenCalled();
   });
 
+  it("does not resolve an analysis URL after cancellation", async () => {
+    const resolveAnalysisSource = vi.fn<MediaAnalysisSourceResolver>();
+    const { subject, createdProbe } = makeFixture({ resolveAnalysisSource });
+    await subject.load("provider:first", () => true, AbortSignal.abort());
+    expect(resolveAnalysisSource).not.toHaveBeenCalled();
+    expect(createdProbe.load).not.toHaveBeenCalled();
+  });
+
   it("does not let a superseded async load overwrite the newest source", async () => {
-    const first = deferred<string>();
+    const first = Promise.withResolvers<string>();
     const resolveAnalysisSource: MediaAnalysisSourceResolver = vi
       .fn<(playUrl: string) => Promise<string>>()
       .mockReturnValueOnce(first.promise)
@@ -154,7 +154,7 @@ describe("AudioAnalysisProbe", () => {
   });
 
   it("abandons a pending load once its signal is aborted", async () => {
-    const first = deferred<string>();
+    const first = Promise.withResolvers<string>();
     const resolveAnalysisSource: MediaAnalysisSourceResolver = vi.fn<
       (playUrl: string) => Promise<string>
     >(() => first.promise);

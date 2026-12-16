@@ -1,4 +1,4 @@
-import { optional, type Host } from "dougong";
+import { asyncDisposeSymbol, type Host } from "dougong";
 import type {
   CredentialStore,
   IdentitySourcePort,
@@ -7,7 +7,7 @@ import type {
   ProviderId,
 } from "@domain";
 import type { UserLibrarySourcePort } from "@domain/ports/user-library";
-import { AUDIO_ANALYSER, PROVIDER_REGISTRY, type ProviderRegistryPort } from "../plugin";
+import { PROVIDER_REGISTRY } from "../plugin";
 import { AudioAnalysisService } from "./AudioAnalysisService";
 import { EngagementService } from "./EngagementService";
 import { IdentityService } from "./IdentityService";
@@ -44,9 +44,9 @@ export class Engine {
     private readonly host: Host,
     credentials: CredentialStore,
   ) {
-    this.sources = new SourceSelectionService(() => this.providerRegistry());
+    this.sources = new SourceSelectionService(host);
     const getSource = (): MusicSource => {
-      const provider = this.providerRegistry().active;
+      const provider = host.useSync(PROVIDER_REGISTRY, (registry) => registry.active);
       if (!provider) {
         throw new Error("No music provider is registered on the kernel.");
       }
@@ -55,7 +55,10 @@ export class Engine {
     const playbackResolvers: PlaybackResolverRegistry = {
       active: () => getSource().playback,
       get: (providerId: ProviderId) => {
-        return this.providerRegistry().get(providerId)?.playback ?? null;
+        return host.useSync(
+          PROVIDER_REGISTRY,
+          (registry) => registry.get(providerId)?.playback ?? null,
+        );
       },
     };
     this.playback = new PlaybackService(host, playbackResolvers);
@@ -83,15 +86,11 @@ export class Engine {
     this.identity = new IdentityService(identitySources, credentials);
     this.library = new LibraryService(librarySources);
     this.engagement = new EngagementService(getSource);
-    this.audio = new AudioAnalysisService(() => host.get(optional(AUDIO_ANALYSER)));
-  }
-
-  private providerRegistry(): ProviderRegistryPort {
-    return this.host.get(PROVIDER_REGISTRY);
+    this.audio = new AudioAnalysisService(host);
   }
 
   /** Stop the kernel (app teardown); every plugin's Lifetime is released. */
   dispose(): Promise<void> {
-    return this.host.stop();
+    return this.host[asyncDisposeSymbol]();
   }
 }

@@ -13,22 +13,28 @@ describe("provider registry", () => {
     const netease = provider("netease", "Netease Cloud Music");
     const qqmusic = provider("qqmusic", "QQ Music");
     const host = createHost({ name: "registry-test" });
-    host.install(musicSourcePlugin(netease));
-    host.install(musicSourcePlugin(qqmusic));
-    host.install(providerRegistryPlugin, { defaultActive: netease.providerId });
+    const initial = host.change();
+    initial.install("netease", { plugin: musicSourcePlugin(netease) });
+    initial.install("qqmusic", { plugin: musicSourcePlugin(qqmusic) });
+    initial.install("registry", {
+      plugin: providerRegistryPlugin,
+      configuration: { defaultActive: netease.providerId },
+    });
+    await host.apply(await host.plan(initial));
     await host.start();
 
-    const registry = host.get(PROVIDER_REGISTRY);
-    expect(registry.active).toBe(netease);
-    expect(registry.get(qqmusic.providerId)).toBe(qqmusic);
-    expect(registry.get(ProviderId.of("unknown"))).toBeNull();
-    expect(registry.setActive(ProviderId.of("unknown"))).toBe(false);
-    expect(registry.active).toBe(netease);
+    await host.use(PROVIDER_REGISTRY, (registry) => {
+      expect(registry.active).toBe(netease);
+      expect(registry.get(qqmusic.providerId)).toBe(qqmusic);
+      expect(registry.get(ProviderId.of("unknown"))).toBeNull();
+      expect(registry.setActive(ProviderId.of("unknown"))).toBe(false);
+      expect(registry.active).toBe(netease);
 
-    expect(registry.setActive(qqmusic.providerId)).toBe(true);
-    expect(registry.active).toBe(qqmusic);
+      expect(registry.setActive(qqmusic.providerId)).toBe(true);
+      expect(registry.active).toBe(qqmusic);
 
-    expect(registry.setActive(qqmusic.providerId)).toBe(false);
+      expect(registry.setActive(qqmusic.providerId)).toBe(false);
+    });
     await host.stop();
   });
 
@@ -36,23 +42,32 @@ describe("provider registry", () => {
     const netease = provider("netease", "Netease Cloud Music");
     const local = provider("local", "Local Music");
     const host = createHost({ name: "registry-test" });
-    host.install(musicSourcePlugin(netease));
-    host.install(providerRegistryPlugin, { defaultActive: netease.providerId });
+    const initial = host.change();
+    initial.install("netease", { plugin: musicSourcePlugin(netease) });
+    initial.install("registry", {
+      plugin: providerRegistryPlugin,
+      configuration: { defaultActive: netease.providerId },
+    });
+    await host.apply(await host.plan(initial));
     await host.start();
 
-    const registry = host.get(PROVIDER_REGISTRY);
-    expect(registry.providers).toHaveLength(1);
+    await host.use(PROVIDER_REGISTRY, async (registry) => {
+      expect(registry.providers).toHaveLength(1);
 
-    // An ExtensionPoint is not a dependency edge: the registry Instance stays
-    // the same object across the change, it just reads a longer contribution set.
-    const installation = host.install(musicSourcePlugin(local));
-    await installation.ready();
+      const add = host.change();
+      const installation = add.install("local", { plugin: musicSourcePlugin(local) });
+      await host.apply(await host.plan(add));
 
-    expect(host.get(PROVIDER_REGISTRY)).toBe(registry);
-    expect(registry.get(local.providerId)).toBe(local);
+      await host.use(PROVIDER_REGISTRY, (current) => expect(current).toBe(registry));
+      expect(registry.get(local.providerId)).toBe(local);
+      expect(registry.setActive(local.providerId)).toBe(true);
 
-    await installation.remove();
-    expect(registry.get(local.providerId)).toBeNull();
+      const remove = host.change();
+      remove.remove(installation);
+      await host.apply(await host.plan(remove));
+      expect(registry.get(local.providerId)).toBeNull();
+      expect(registry.active).toBe(netease);
+    });
     await host.stop();
   });
 });

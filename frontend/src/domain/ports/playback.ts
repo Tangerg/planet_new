@@ -17,7 +17,7 @@ export interface PlaybackResolverRegistry {
 
 /** Audible output command boundary. DOM Audio is one adapter, not the port. */
 export interface AudioOutputPort {
-  resume(): Promise<void>;
+  resume(): void;
   pause(): void;
   stop(): void;
 }
