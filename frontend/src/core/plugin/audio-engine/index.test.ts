@@ -1,16 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createHost, definePlugin } from "dougong";
+import { definePlugin, disposeSymbol } from "dougong";
 import { PlayState } from "@domain/model/play-state";
 import type { Track } from "@domain/model/track";
 import { ProviderId } from "@domain/model/provider-id";
 
-import {
-  audioRuntimePlugin,
-  CURRENT_TRACK_CHANGED,
-  PLAY_STATE_CHANGED,
-  type AudioRuntimePort,
-} from "../../kernel";
+import { audioRuntimePlugin, CURRENT_TRACK_CHANGED, PLAY_STATE_CHANGED } from "../../kernel";
+import { startTestHost } from "../../testing/startTestHost";
 import type { MediaAnalysisSourceResolver } from "../media-source";
 import { audioEnginePlugin } from "./index";
 
@@ -38,7 +34,7 @@ function makeAudioRuntime() {
   const node = connect();
   const gain = { gain: { value: 1 }, ...connect() };
   const probes: ReturnType<typeof makeProbeElement>[] = [];
-  const runtime: AudioRuntimePort = {
+  const runtime = {
     audioElement: { currentTime: 0 } as HTMLAudioElement,
     audioContext: {
       state: "running",
@@ -53,7 +49,7 @@ function makeAudioRuntime() {
       probes.push(probe);
       return probe as unknown as HTMLAudioElement;
     },
-    dispose: () => undefined,
+    [disposeSymbol]: () => undefined,
   };
   return { runtime, probes };
 }
@@ -75,34 +71,99 @@ async function mount(resolveAnalysisSource: MediaAnalysisSourceResolver) {
   const { runtime, probes } = makeAudioRuntime();
   let announce!: (current: Track | undefined) => Promise<void>;
   let play!: () => Promise<void>;
+  let pause!: () => Promise<void>;
 
-  const host = createHost({ name: "audio-engine-test" });
-  const initial = host.change();
-  initial.install("audio", { plugin: audioRuntimePlugin(() => runtime) });
-  initial.install("analyser", { plugin: audioEnginePlugin({ resolveAnalysisSource }) });
-  initial.install("driver", {
-    plugin: definePlugin({
-      name: "test.track-driver",
-      setup({ events }) {
-        announce = (current) => events.emit(CURRENT_TRACK_CHANGED, current);
-        play = () => events.emit(PLAY_STATE_CHANGED, PlayState.PLAYING);
-      },
-    }),
+  const host = await startTestHost((initial) => {
+    initial.install("audio", { plugin: audioRuntimePlugin(() => runtime) });
+    initial.install("analyser", { plugin: audioEnginePlugin({ resolveAnalysisSource }) });
+    initial.install("driver", {
+      plugin: definePlugin({
+        name: "test.track-driver",
+        setup({ events }) {
+          announce = (current) => events.emit(CURRENT_TRACK_CHANGED, current);
+          play = () => events.emit(PLAY_STATE_CHANGED, PlayState.PLAYING);
+          pause = () => events.emit(PLAY_STATE_CHANGED, PlayState.PAUSED);
+        },
+      }),
+    });
   });
-  await host.apply(await host.plan(initial));
-  await host.start();
 
-  return { host, probes, announce, play };
+  return { host, probes, announce, play, pause, audioContext: runtime.audioContext };
 }
 
 describe("audio engine plugin", () => {
+  it("does not request a URL for a track cancelled before the task starts", async () => {
+    const resolve = vi.fn<MediaAnalysisSourceResolver>((url) => url);
+    const { probes, announce } = await mount(resolve);
+    await Promise.all([announce(track("first", "provider:first")), announce(undefined)]);
+    await flush();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(probes).toHaveLength(0);
+  });
+
+  it("falls back to the provider URL when analysis URL resolution fails", async () => {
+    const { probes, announce } = await mount(async () => {
+      throw new Error("proxy unavailable");
+    });
+    await announce(track("first", "provider:first"));
+    await flush();
+    expect(probes[0].src).toBe("provider:first");
+    expect(probes[0].play).not.toHaveBeenCalled();
+  });
+
+  it("follows a play event that arrived before the track", async () => {
+    const resolve = vi.fn<MediaAnalysisSourceResolver>(() => "loopback:track");
+    const { probes, announce, play } = await mount(resolve);
+    await play();
+    await announce(track("song", "provider:track"));
+    await flush();
+    expect(resolve).toHaveBeenCalledWith("provider:track");
+    expect(probes[0].src).toBe("loopback:track");
+    expect(probes[0].play).toHaveBeenCalledOnce();
+  });
+
+  it("waits for the new analysis URL before following a play event", async () => {
+    const pending = Promise.withResolvers<string>();
+    const { probes, announce, play } = await mount((url) =>
+      url === "provider:second" ? pending.promise : url,
+    );
+    await announce(track("first", "provider:first"));
+    await flush();
+    const probe = probes[0];
+
+    await announce(track("second", "provider:second"));
+    await play();
+    await flush();
+    expect(probe.play).not.toHaveBeenCalled();
+
+    pending.resolve("loopback:second");
+    await flush();
+    expect(probe.src).toBe("loopback:second");
+    expect(probe.play).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a paused probe silent when the audio context resumes late", async () => {
+    const { probes, announce, play, pause, audioContext } = await mount((url) => url);
+    await announce(track("first", "provider:first"));
+    await flush();
+    const ready = Promise.withResolvers<void>();
+    Object.defineProperty(audioContext, "state", { value: "suspended" });
+    vi.mocked(audioContext.resume).mockReturnValueOnce(ready.promise);
+    await play();
+    expect(audioContext.resume).toHaveBeenCalledOnce();
+    await pause();
+    ready.resolve();
+    await flush();
+    expect(probes[0].play).not.toHaveBeenCalled();
+  });
+
   it("lets a newer track supersede a load whose analysis URL is still resolving", async () => {
     const first = Promise.withResolvers<string>();
     const resolveAnalysisSource = vi
       .fn<MediaAnalysisSourceResolver>()
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce("loopback:second");
-    const { host, probes, announce } = await mount(resolveAnalysisSource);
+    const { probes, announce } = await mount(resolveAnalysisSource);
 
     await announce(track("first", "provider:first"));
     await announce(track("second", "provider:second"));
@@ -115,8 +176,6 @@ describe("audio engine plugin", () => {
     first.resolve("loopback:first");
     await flush();
     expect(probes[0].src).toBe("loopback:second");
-
-    await host.stop();
   });
 
   it("abandons a load still in the air when the graph stops", async () => {

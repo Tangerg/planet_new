@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { definePlugin } from "dougong";
+import { definePlugin, disposeSymbol } from "dougong";
 import { service } from "dougong/contracts";
-import { type AudioRuntimePort } from "@core";
+import type { AudioRuntimeFactory } from "@core";
 import { AUDIO_ANALYSER, MUSIC_SOURCES, PROVIDER_REGISTRY } from "@core/plugin";
 import { PLAY_QUEUE, PROGRESS, RepeatMode, TRANSPORT, VOLUME_CONTROL } from "@contexts/playback";
 import { LocalMusic } from "@providers";
@@ -21,11 +21,11 @@ class FakeAudioElement extends EventTarget {
 function audioRuntime() {
   const audioElement = new FakeAudioElement();
   const dispose = vi.fn<() => void>();
-  const runtime: AudioRuntimePort = {
+  const runtime = {
     audioElement: audioElement as unknown as HTMLAudioElement,
     audioContext: {} as AudioContext,
     createAnalysisElement: () => new FakeAudioElement() as unknown as HTMLAudioElement,
-    dispose,
+    [disposeSymbol]: dispose,
   };
   return { audioElement, dispose, runtime };
 }
@@ -129,7 +129,7 @@ describe("application kernel composition", () => {
   });
 
   it("does not acquire audio when a required service is missing from the plan", async () => {
-    const createAudio = vi.fn<() => AudioRuntimePort>(() => audioRuntime().runtime);
+    const createAudio = vi.fn<AudioRuntimeFactory>(() => audioRuntime().runtime);
     const provider = new LocalMusic();
     const extension = definePlugin({
       name: "test.missing-dependency",

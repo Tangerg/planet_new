@@ -103,11 +103,6 @@ export class PlayQueueRuntime {
     if (this.queue.advance(this.repeat) !== "stopped") this.emitCurrent();
   }
 
-  /** Drop the queue contents without announcing it — the runtime is going away. */
-  release(): void {
-    this.queue.clear();
-  }
-
   private emitQueue(): void {
     this.broadcast(QUEUE_CHANGED, this.queue.playbackOrder);
   }
@@ -135,7 +130,6 @@ export function playQueuePlugin(config: PlayQueueConfig) {
     setup(ctx) {
       const runtime = new PlayQueueRuntime(config.random, broadcaster(ctx));
       ctx.events.on(TRACK_ENDED, () => runtime.advanceAfterTrackEnd());
-      ctx.lifetime.defer(() => runtime.release());
       return { queue: runtime };
     },
   });

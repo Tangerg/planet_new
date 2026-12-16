@@ -1,11 +1,15 @@
 import { asyncDisposeSymbol, definePlugin, type Task } from "dougong";
+import { waitForResult } from "dougong/advanced";
 import { service } from "dougong/contracts";
 import { errorMessage } from "@shared/debug";
 
-import type { Track } from "@domain/model/track";
 import { PlayState } from "@domain/model/play-state";
 import { AUDIO_RUNTIME, CURRENT_TRACK_CHANGED, PLAY_STATE_CHANGED } from "../../kernel";
-import { directMediaAnalysisSource, type MediaAnalysisSourceResolver } from "../media-source";
+import {
+  directMediaAnalysisSource,
+  resolveAnalysisSourceUrl,
+  type MediaAnalysisSourceResolver,
+} from "../media-source";
 import { AudioAnalysisProbe } from "./analysis-probe";
 
 export interface AnalyserPort {
@@ -35,54 +39,57 @@ export function audioEnginePlugin(config: AudioEngineConfig) {
     name: "planet.audio-engine",
     requires: { audio: AUDIO_RUNTIME },
     provides: { analyser: AUDIO_ANALYSER },
-    setup(ctx) {
-      let probe: AudioAnalysisProbe | null = null;
-      let playbackState = PlayState.STOPPED;
+    setup({ dependencies: { audio }, events, lifetime, logger }) {
+      const probe = lifetime.use(new AudioAnalysisProbe(audio));
+      const resolve = config.resolveAnalysisSource ?? directMediaAnalysisSource;
+      let loading: Task | undefined;
+      let playing: Task | undefined;
+      let shouldPlay = false;
 
-      const ensureProbe = (): AudioAnalysisProbe => {
-        probe ??= new AudioAnalysisProbe({
-          audioContext: ctx.dependencies.audio.audioContext,
-          playbackElement: ctx.dependencies.audio.audioElement,
-          resolveAnalysisSource: config.resolveAnalysisSource ?? directMediaAnalysisSource,
-          createProbeElement: () => ctx.dependencies.audio.createAnalysisElement(),
-        });
-        return probe;
-      };
-
-      // The probe follows the current-track fact directly — the data source is
-      // timing-sensitive and has been broken before by resolving it later or from
-      // somewhere else. Only the supersede mechanism is structural now: a newer
-      // track disposes the pending load, which aborts its signal synchronously.
-      let loading: Task<void> | undefined;
-      ctx.events.on(CURRENT_TRACK_CHANGED, (track: Track | undefined) => {
-        void loading?.[asyncDisposeSymbol]();
-        const target = ensureProbe();
-        loading = ctx.lifetime.spawn((signal) =>
-          target.load(track?.playUrl, () => playbackState === PlayState.PLAYING, signal),
-        );
-      });
-
-      ctx.events.on(PLAY_STATE_CHANGED, (state: PlayState) => {
-        playbackState = state;
-        if (state !== PlayState.PLAYING) {
-          probe?.pause();
+      // Pause interrupts a pending resume, but the new track can still finish loading.
+      function syncPlayback() {
+        void playing?.[asyncDisposeSymbol]();
+        if (loading || !shouldPlay) {
+          probe.pause();
           return;
         }
-        void ensureProbe()
-          .play(ctx.lifetime.signal)
-          .catch((error: unknown) => {
-            if (ctx.lifetime.signal.aborted) return;
-            probe?.pause();
-            ctx.logger.warn(`audio analysis probe play failed: ${errorMessage(error)}`);
-          });
+        playing = lifetime.spawn(async (signal) => {
+          try {
+            await probe.play(signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            probe.pause();
+            logger.warn(`audio analysis probe play failed: ${errorMessage(error)}`);
+          }
+        });
+      }
+
+      events.on(CURRENT_TRACK_CHANGED, (track) => {
+        void loading?.[asyncDisposeSymbol]();
+        const url = track?.playUrl;
+        loading = lifetime.spawn(async (signal) => {
+          const source =
+            url && (await waitForResult(signal, () => resolveAnalysisSourceUrl(resolve, url)));
+          signal.throwIfAborted();
+          loading = undefined;
+          try {
+            probe.load(source);
+          } catch (error) {
+            probe.clear();
+            logger.warn(`audio analysis probe load failed: ${errorMessage(error)}`);
+            return;
+          }
+          if (shouldPlay) syncPlayback();
+        });
+        syncPlayback();
       });
 
-      ctx.lifetime.defer(() => {
-        probe?.dispose();
-        probe = null;
+      events.on(PLAY_STATE_CHANGED, (state) => {
+        shouldPlay = state === PlayState.PLAYING;
+        syncPlayback();
       });
 
-      return { analyser: { analyser: () => ensureProbe().analyser() } };
+      return { analyser: probe };
     },
   });
 }

@@ -4,5 +4,10 @@
  * Plugin authoring (`definePlugin`, `service`, `extensionPoint`) comes straight
  * from the library — there is no wrapper to re-learn.
  */
-export { AUDIO_RUNTIME, audioRuntimePlugin, type AudioRuntimePort } from "./audio";
+export {
+  AUDIO_RUNTIME,
+  audioRuntimePlugin,
+  type AudioRuntimeFactory,
+  type AudioRuntimePort,
+} from "./audio";
 export * from "./events";

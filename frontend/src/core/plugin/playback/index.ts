@@ -1,4 +1,10 @@
-import { asyncDisposeSymbol, definePlugin, type BackgroundTask, type Task } from "dougong";
+import {
+  asyncDisposeSymbol,
+  definePlugin,
+  disposeSymbol,
+  type LifetimeContext,
+  type Task,
+} from "dougong";
 import { waitForResult } from "dougong/advanced";
 import { service } from "dougong/contracts";
 import type { Track } from "@domain/model/track";
@@ -23,8 +29,7 @@ type TransportDeps = {
   readonly providers: ProviderRegistryPort;
   readonly queue: Pick<PlayQueueRuntime, "next">;
   readonly broadcast: Broadcast;
-  /** Owns the stream re-resolve, so teardown cancels one that is still in the air. */
-  readonly spawn: (task: BackgroundTask<void>) => Task<void>;
+  readonly spawn: LifetimeContext["spawn"];
 };
 
 /**
@@ -38,10 +43,8 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
   private playGeneration = 0;
   /** Current track, kept so an `error` (expired stream URL) can re-resolve it. */
   private current: Track | undefined;
-  /** Whether the current track's URL was already refreshed once after an error. */
-  private recovered = false;
-  /** In-flight stream re-resolve; a newer track or a teardown disposes it. */
-  private recovery: Task<void> | undefined;
+  /** A settled task still counts as this track's one refresh attempt. */
+  private recovery?: Task;
 
   constructor(private readonly deps: TransportDeps) {
     this.deps.audioElement.addEventListener("ended", this.onEnded);
@@ -77,10 +80,9 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
 
   /** Load and start whatever the queue just made current. */
   readonly onCurrentChanged = (track: Track | undefined): void => {
-    this.current = track;
-    this.recovered = false;
-    // Whatever the previous track was recovering is no longer wanted.
     void this.recovery?.[asyncDisposeSymbol]();
+    this.recovery = undefined;
+    this.current = track;
     // No playable URL (cleared queue, a source with no playback port, or a
     // Spotify track with no preview): stop and bail — the metadata already went out.
     if (!track?.playUrl) {
@@ -92,14 +94,8 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
     this.resume();
   };
 
-  /**
-   * Symmetric teardown for what the constructor attached. It halts the element
-   * without announcing a stop: the graph is being torn down, so there is no
-   * listener left that the transport state could still be news to.
-   */
-  release(): void {
+  [disposeSymbol](): void {
     this.halt();
-    void this.recovery?.[asyncDisposeSymbol]();
     this.deps.audioElement.removeEventListener("ended", this.onEnded);
     this.deps.audioElement.removeEventListener("error", this.onError);
   }
@@ -126,14 +122,13 @@ export class AudioPlaybackAdapter implements AudioOutputPort {
     // source that failed should recover.
     if (!this.deps.audioElement.currentSrc) return;
     const track = this.current;
-    if (!track?.playbackId || this.recovered) {
+    if (!track?.playbackId || this.recovery) {
       this.deps.queue.next();
       return;
     }
-    this.recovered = true;
-    void this.recovery?.[asyncDisposeSymbol]();
     this.recovery = this.deps.spawn(async (signal) => {
       const url = await waitForResult(signal, () => this.resolveFreshUrl(track));
+      signal.throwIfAborted();
       if (!url) {
         this.deps.queue.next();
         return;
@@ -168,8 +163,8 @@ export const playbackPlugin = definePlugin({
       broadcast: broadcaster(ctx),
       spawn: ctx.lifetime.spawn,
     });
+    ctx.lifetime.use(adapter);
     ctx.events.on(CURRENT_TRACK_CHANGED, adapter.onCurrentChanged);
-    ctx.lifetime.defer(() => adapter.release());
     return { transport: adapter };
   },
 });

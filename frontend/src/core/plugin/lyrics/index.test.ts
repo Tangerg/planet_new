@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createHost, definePlugin } from "dougong";
+import { definePlugin } from "dougong";
 import type { Lyric } from "@domain/model/lyric";
 import { ProviderId, type LyricProvider, type MusicSource } from "@domain";
 import type { Track } from "@domain/model/track";
 
 import { CURRENT_TRACK_CHANGED, LYRICS_CHANGED } from "../../kernel";
+import { startTestHost } from "../../testing/startTestHost";
 import { PROVIDER_REGISTRY, type ProviderRegistryPort } from "../provider-registry";
 import { lyricsPlugin } from "./index";
 
@@ -53,26 +54,24 @@ async function mount(lyric: LyricProvider["lyric"], additionalProviders: MusicSo
     },
   });
 
-  const host = createHost({ name: "lyrics-test" });
-  const initial = host.change();
-  initial.install("registry", {
-    plugin: definePlugin({
-      name: "test.provider-registry",
-      provides: { registry: PROVIDER_REGISTRY },
-      setup: () => ({ registry }),
-    }),
+  await startTestHost((initial) => {
+    initial.install("registry", {
+      plugin: definePlugin({
+        name: "test.provider-registry",
+        provides: { registry: PROVIDER_REGISTRY },
+        setup: () => ({ registry }),
+      }),
+    });
+    initial.install("lyrics", { plugin: lyricsPlugin });
+    initial.install("driver", { plugin: driver });
   });
-  initial.install("lyrics", { plugin: lyricsPlugin });
-  initial.install("driver", { plugin: driver });
-  await host.apply(await host.plan(initial));
-  await host.start();
 
   /** Announce a track and let the fire-and-forget lyrics fact land. */
   const play = async (current: Track | undefined) => {
     await announce(current);
     await flush();
   };
-  return { host, emitted, announce, play };
+  return { emitted, announce, play };
 }
 
 /** Drain the microtask queue that carries an un-awaited broadcast. */
@@ -141,6 +140,20 @@ describe("lyrics plugin follows the current track", () => {
 
     expect(lyric.mock.calls).toEqual([["2"]]);
     expect(emitted).toEqual([LINES]);
+  });
+
+  it("does not publish a completed fetch after the queue was cleared", async () => {
+    const pending = Promise.withResolvers<Lyric[]>();
+    const { emitted, announce } = await mount(() => pending.promise);
+    await announce(track("1"));
+
+    pending.resolve(LINES);
+    await pending.promise;
+    // Clear between settlement of the cancellable wait and publication by the task.
+    await Promise.resolve();
+    await announce(undefined);
+
+    expect(emitted).toEqual([[]]);
   });
 
   it("drops a stale fetch that resolves after a newer track has won", async () => {

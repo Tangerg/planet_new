@@ -1,4 +1,4 @@
-import { definePlugin } from "dougong";
+import { definePlugin, disposeSymbol } from "dougong";
 import { service } from "dougong/contracts";
 import type { FormattedDuration, Progress } from "@domain/model/duration";
 import { InfinityDuration } from "@domain/model/duration";
@@ -60,7 +60,7 @@ export class ProgressRuntime {
     this.lastSecond = -1;
   };
 
-  release(): void {
+  [disposeSymbol](): void {
     this.audioElement.removeEventListener("timeupdate", this.onTimeUpdate);
     this.audioElement.removeEventListener("durationchange", this.onDurationChange);
   }
@@ -85,7 +85,6 @@ export const progressPlugin = definePlugin({
   provides: { progress: PROGRESS },
   setup(ctx) {
     const runtime = new ProgressRuntime(ctx.dependencies.audio.audioElement, broadcaster(ctx));
-    ctx.lifetime.defer(() => runtime.release());
-    return { progress: runtime };
+    return { progress: ctx.lifetime.use(runtime) };
   },
 });

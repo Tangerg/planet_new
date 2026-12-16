@@ -1,4 +1,4 @@
-import { definePlugin } from "dougong";
+import { definePlugin, type Resource } from "dougong";
 import { service } from "dougong/contracts";
 
 /**
@@ -10,21 +10,20 @@ export interface AudioRuntimePort {
   readonly audioElement: HTMLAudioElement;
   readonly audioContext: AudioContext;
   createAnalysisElement(): HTMLAudioElement;
-  dispose(): void;
 }
+
+export type AudioRuntimeFactory = () => AudioRuntimePort & Resource;
 
 /** The shared audible element + Web Audio context every player plugin drives. */
 export const AUDIO_RUNTIME = service<AudioRuntimePort>("planet/audio-runtime");
 
 /** Acquire only during setup, after the host has validated the entire plan. */
-export function audioRuntimePlugin(createAudio: () => AudioRuntimePort) {
+export function audioRuntimePlugin(createAudio: AudioRuntimeFactory) {
   return definePlugin({
     name: "planet.audio-runtime",
     provides: { audio: AUDIO_RUNTIME },
     setup({ lifetime }) {
-      const audio = createAudio();
-      lifetime.defer(() => audio.dispose());
-      return { audio };
+      return { audio: lifetime.use(createAudio()) };
     },
   });
 }

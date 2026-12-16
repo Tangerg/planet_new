@@ -1,5 +1,5 @@
 import { createHost, type ChangeSet, type Host } from "dougong";
-import { audioRuntimePlugin, type AudioRuntimePort } from "@core";
+import { audioRuntimePlugin, type AudioRuntimeFactory } from "@core";
 import {
   playbackPlugin,
   playQueuePlugin,
@@ -21,7 +21,7 @@ import { playQueueStoreBridge, seedPlayQueueStore } from "@/store/bridge";
 export type PlanetComposition = Readonly<{
   providers: readonly Provider[];
   activeProviderId: ProviderId;
-  createAudio: () => AudioRuntimePort;
+  createAudio: AudioRuntimeFactory;
   random: RandomSource;
   resolveAnalysisSource: MediaAnalysisSourceResolver;
   extend?: (change: ChangeSet) => void;

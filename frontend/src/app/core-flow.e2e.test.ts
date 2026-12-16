@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { Engine, type AudioRuntimePort } from "@core";
+import { disposeSymbol } from "dougong";
+import { Engine } from "@core";
 import type { CatalogPorts, Personalized, TrackSnapshot } from "@contexts/catalog";
 import { ProviderId, type ProviderId as ProviderIdValue } from "@contexts/contracts";
 import type { CredentialStore } from "@contexts/identity";
@@ -91,11 +92,11 @@ describe("core application flow", () => {
     const second = new ScenarioProvider(secondId, "Second", [track(secondId, "other")]);
     const audioElement = new ScenarioAudio();
     const disposeAudio = vi.fn<() => void>();
-    const audio: AudioRuntimePort = {
+    const audio = {
       audioElement: audioElement as unknown as HTMLAudioElement,
       audioContext: {} as AudioContext,
       createAnalysisElement: () => new ScenarioAudio() as unknown as HTMLAudioElement,
-      dispose: disposeAudio,
+      [disposeSymbol]: disposeAudio,
     };
     const host = await composePlanet({
       providers: [first, second],

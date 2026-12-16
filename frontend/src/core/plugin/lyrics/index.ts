@@ -16,27 +16,14 @@ async function fetchLyrics(providers: ProviderRegistryPort, track: Track): Promi
   }
 }
 
-/**
- * Reactive lyric source. Follows the current track: on CURRENT_TRACK_CHANGED it
- * resolves the track's owning provider and fetches its lyrics, broadcasting
- * LYRICS_CHANGED. The UI reads the current lyrics from the store and never
- * fetches them — it doesn't even know which track's lyrics to ask for. This is
- * the "reactive business → kernel plugin" pattern (vs. on-demand browse reads,
- * which stay in MediaService + the UI's React Query cache).
- *
- * The fetch is a spawned Task rather than work awaited inside the listener, so
- * a newer track supersedes a slow one by disposing it — disposal aborts
- * synchronously, which is what makes the swap race-free — and stating the
- * current track never blocks on a lyric request.
- */
+/** Only a change of source-qualified identity supersedes the active lyric request. */
 export const lyricsPlugin = definePlugin({
   name: "planet.lyrics",
   requires: { providers: PROVIDER_REGISTRY },
   setup(ctx) {
     const broadcast = broadcaster(ctx);
-    /** Last source-qualified track fetched — skip only the same domain identity. */
     let lastTrackKey: TrackKeyValue | null | undefined;
-    let inFlight: Task<void> | undefined;
+    let inFlight: Task | undefined;
 
     ctx.events.on(CURRENT_TRACK_CHANGED, (track) => {
       const key = track?.id ? TrackKey.of(track.providerId, track.id) : null;
@@ -54,6 +41,7 @@ export const lyricsPlugin = definePlugin({
         const lyrics = await waitForResult(signal, () =>
           fetchLyrics(ctx.dependencies.providers, track),
         );
+        signal.throwIfAborted();
         broadcast(LYRICS_CHANGED, lyrics);
       });
     });

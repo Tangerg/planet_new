@@ -164,9 +164,11 @@ Plugins use `dougong/contracts` for services, events, extension points and optio
 
 Engine uses `host.useSync` for queue commands, source selection and analyser sampling. Each callback finishes before the service is released. An operation that needs a service across an asynchronous boundary uses `host.use`. Each provider contributes a lookup function to `MUSIC_SOURCES`. The registry holds the lease only while calling that function. Adapter-owned sources can finish requests after their installation is removed.
 
-The store bridge subscribes to facts through `ctx.events.on`. After `host.start()` succeeds, the application seeds volume and progress before rendering. Later updates use `ctx.events.emit` through `broadcaster()`. The plugin lifetime owns lyric requests, analysis loads and stream recovery tasks. For requests that can safely complete late, `waitForResult` from `dougong/advanced` lets the task stop waiting on cancellation.
+The store bridge subscribes to facts through `ctx.events.on`. After `host.start()` succeeds, the application seeds volume and progress before rendering. Later updates use `ctx.events.emit` through `broadcaster()`. Each plugin lifetime owns its background tasks. For requests that can safely complete late, `waitForResult` from `dougong/advanced` lets the task stop waiting on cancellation. Lyrics, analysis URLs and refreshed streams can become stale between resolution and publication, so each task calls `signal.throwIfAborted()` before applying its result.
 
-The audio plugin creates a fresh `WebAudioRuntime` through the injected factory during setup. Its lifetime releases the audible element and `AudioContext` exactly once. Resume is a synchronous command. The playback plugin reports the eventual `audio.play()` result through events and discards it after a pause, track change or release. This keeps shutdown independent of a pending browser request.
+The audio plugin takes ownership of the factory's disposable resource with `lifetime.use`. Consumers see only `AudioRuntimePort`. Shutdown releases the audible element and awaits `AudioContext.close()` exactly once. Resume is a synchronous command. The playback plugin reports the eventual `audio.play()` result through events and discards it after a pause, track change or release. A pending browser play request never blocks shutdown.
+
+The analysis plugin owns separate tasks for loading a track and playing its silent probe. A pause cancels a pending resume while the analysis URL can still finish loading. A track change cancels both tasks. Play events received during loading take effect once the new source is ready.
 
 ---
 

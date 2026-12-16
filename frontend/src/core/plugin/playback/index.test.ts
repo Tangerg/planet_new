@@ -74,7 +74,7 @@ async function mount(opts?: { resolve?: PlaybackResolver["resolve"]; next?: () =
             broadcast,
             spawn: lifetime.spawn,
           });
-          lifetime.defer(() => adapter.release());
+          lifetime.use(adapter);
         },
       }),
     });
@@ -154,11 +154,12 @@ describe("AudioPlaybackAdapter", () => {
     expect(states()).toEqual([]);
   });
 
-  it("re-resolves a fresh URL and reloads when the current source errors", async () => {
+  it("refreshes an expired URL only once per track", async () => {
     const resolve = vi.fn<PlaybackResolver["resolve"]>(async (ids) =>
       ids.map((playbackId) => ({ playbackId, playUrl: `fresh://${playbackId}` })),
     );
-    const { adapter, audioElement } = await mount({ resolve });
+    const next = vi.fn<() => void>();
+    const { adapter, audioElement } = await mount({ resolve, next });
     adapter.onCurrentChanged(track("song", "stale://song"));
     (audioElement as { currentSrc: string }).currentSrc = "stale://song";
 
@@ -167,6 +168,33 @@ describe("AudioPlaybackAdapter", () => {
 
     expect(resolve).toHaveBeenCalledWith(["song"]);
     expect(audioElement.src).toBe("fresh://song");
+    expect(next).not.toHaveBeenCalled();
+
+    listener(audioElement, "error")();
+    await flush();
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledOnce();
+
+    adapter.onCurrentChanged(track("other", "stale://other"));
+    listener(audioElement, "error")();
+    await flush();
+    expect(audioElement.src).toBe("fresh://other");
+  });
+
+  it("drops a completed refresh when the track switches before the task resumes", async () => {
+    const pending = Promise.withResolvers<TrackPlayUrl[]>();
+    const { adapter, audioElement } = await mount({ resolve: () => pending.promise });
+    adapter.onCurrentChanged(track("first", "stale://first"));
+    (audioElement as { currentSrc: string }).currentSrc = audioElement.src;
+    listener(audioElement, "error")();
+    await flush();
+
+    pending.resolve([{ playbackId: "first", playUrl: "fresh://first" }]);
+    await pending.promise;
+    await Promise.resolve();
+    adapter.onCurrentChanged(track("second", "provider:second"));
+    await flush();
+    expect(audioElement.src).toBe("provider:second");
   });
 
   it("does not restore an expired stream after a track switch", async () => {
